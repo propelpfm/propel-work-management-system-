@@ -33,3 +33,6 @@ dist-ssr
 
 # Design previews (generated artifacts)
 previews/
+
+# Agent workspace (not part of the deliverable)
+.devin/
