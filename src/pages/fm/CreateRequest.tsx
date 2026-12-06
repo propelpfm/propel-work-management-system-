@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, AlertTriangle, Send, Camera, FileCheck, FileText, Receipt, Info, Check } from 'lucide-react';
 import { useStore } from '../../store/useStore';
@@ -6,7 +6,8 @@ import type { Priority, VendorType } from '../../types';
 import { formatCurrency, formatDate, compareFloors, normalizeFloor, vendorLabel } from '../../utils/helpers';
 import ImageUpload from '../../components/shared/ImageUpload';
 import { formatFileSize } from '../../utils/imageCompression';
-import { categoryBalance, useFacilityFinance } from '../../lib/facilityFinance';
+import { categoryBalance, lineItemBalance, useFacilityFinance } from '../../lib/facilityFinance';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function CreateRequest() {
   const navigate = useNavigate();
@@ -15,44 +16,62 @@ export default function CreateRequest() {
   const siteId = activeSiteId ?? currentUser?.siteId;
   const site = sites.find(s => s.id === siteId);
   const siteAssets = assets.filter(a => a.siteId === siteId);
-  const { categories, allocations, payments, loading: budgetLoading, error: budgetError } = useFacilityFinance();
+  const { categories, lineItems, allocations, itemAllocations, payments, loading: budgetLoading, error: budgetError } = useFacilityFinance();
   const siteCategories = categories.filter(c => c.site_id === siteId && c.active);
+  const siteLineItems = lineItems.filter(item => item.site_id === siteId && item.active && siteCategories.some(c => c.id === item.category_id));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
+  const draftKey = `request-draft:${currentUser?.id ?? 'anon'}`;
+  const initialDraft = useRef<Record<string, unknown> | null>(null);
+  if (initialDraft.current === null) {
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      initialDraft.current = raw ? JSON.parse(raw) as Record<string, unknown> : {};
+    } catch { initialDraft.current = {}; }
+  }
+  const draft = initialDraft.current;
+
   const [form, setForm] = useState({
-    description: searchParams.get('prefill') ?? '',
-    details: '',
-    internalNote: '',
-    category: '',
-    budgetCategoryId: '',
-    floor: '',
-    customFloor: '',
-    space: '',
-    priority: 'medium' as Priority,
-    slaAvailable: false,
-    vendorId: '',
-    oneTimeVendorName: '',
-    oneTimeVendorContact: '',
-    oneTimeVendorPhone: '',
-    oneTimeVendorBank: '',
-    oneTimeVendorAccount: '',
-    oneTimeVendorAccountName: '',
-    oneTimeVendorNotes: '',
-    vendorType: 'recurring' as VendorType,
-    invoiceAmount: '',
-    assetId: searchParams.get('asset') ?? '',
-    isIncident: false,
-    linkedIncidentId: '',
+    description: (draft.description as string) ?? searchParams.get('prefill') ?? '',
+    details: (draft.details as string) ?? '',
+    internalNote: (draft.internalNote as string) ?? '',
+    category: (draft.category as string) ?? '',
+    budgetCategoryId: (draft.budgetCategoryId as string) ?? '',
+    budgetLineItemId: (draft.budgetLineItemId as string) ?? '',
+    floor: (draft.floor as string) ?? '',
+    customFloor: (draft.customFloor as string) ?? '',
+    space: (draft.space as string) ?? '',
+    priority: (draft.priority as Priority) ?? ('medium' as Priority),
+    slaAvailable: (draft.slaAvailable as boolean) ?? false,
+    vendorId: (draft.vendorId as string) ?? '',
+    oneTimeVendorName: (draft.oneTimeVendorName as string) ?? '',
+    oneTimeVendorContact: (draft.oneTimeVendorContact as string) ?? '',
+    oneTimeVendorPhone: (draft.oneTimeVendorPhone as string) ?? '',
+    oneTimeVendorBank: (draft.oneTimeVendorBank as string) ?? '',
+    oneTimeVendorAccount: (draft.oneTimeVendorAccount as string) ?? '',
+    oneTimeVendorAccountName: (draft.oneTimeVendorAccountName as string) ?? '',
+    oneTimeVendorNotes: (draft.oneTimeVendorNotes as string) ?? '',
+    vendorType: (draft.vendorType as VendorType) ?? ('recurring' as VendorType),
+    invoiceAmount: (draft.invoiceAmount as string) ?? '',
+    assetId: (draft.assetId as string) ?? searchParams.get('asset') ?? '',
+    isIncident: (draft.isIncident as boolean) ?? false,
+    linkedIncidentId: (draft.linkedIncidentId as string) ?? '',
   });
+  useEffect(() => {
+    try { sessionStorage.setItem(draftKey, JSON.stringify(form)); } catch { /* storage full */ }
+  }, [form, draftKey]);
   const [compressedImages, setCompressedImages] = useState<Array<{ file: File; originalSize: number; compressedSize: number; reduction: number }>>([]);
   const [quoteFile, setQuoteFile] = useState<File | null>(null);
 
+  const selectedLineItem = siteLineItems.find(item => item.id === form.budgetLineItemId);
+  const selectedCategory = selectedLineItem ? siteCategories.find(c => c.id === selectedLineItem.category_id) : siteCategories.find(c => c.id === form.budgetCategoryId);
   const selectedAsset = assets.find(a => a.id === form.assetId);
   const openIncidents = incidents.filter(i => i.siteId === siteId && (i.status === 'open' || i.status === 'investigating'));
   const derivedFloor = form.floor || selectedAsset?.floor || '';
   const derivedSpace = form.space || selectedAsset?.location || '';
   const floorOptions = useMemo(() => Array.from(new Set(siteAssets.map(asset => asset.floor).filter((f): f is string => Boolean(f)).map(normalizeFloor))).sort(compareFloors), [siteAssets]);
+  const lineItemGroups = useMemo(() => siteCategories.map(category => ({ category, items: siteLineItems.filter(item => item.category_id === category.id) })).filter(group => group.items.length), [siteCategories, siteLineItems]);
   const siteSLAs = facilityVendorSLAs.filter(sla =>
     sla.siteId === siteId &&
     !sla.suspended &&
@@ -64,13 +83,18 @@ export default function CreateRequest() {
   const availableVendors = form.slaAvailable ? slaVendors : vendors;
   const effectiveVendorId = form.slaAvailable && slaVendors.length === 1 ? slaVendors[0].id : form.vendorId;
   const selectedVendor = vendors.find(v => v.id === effectiveVendorId);
-  const categoryBudget = categoryBalance(form.budgetCategoryId, new Date().getFullYear(), new Date().getMonth() + 1, allocations, payments, requests);
-  const remaining = form.budgetCategoryId ? categoryBudget.remaining : site ? site.monthlyBudget - getSiteMonthSpend(site.id) : 0;
+  const now = new Date();
+  const categoryBudget = categoryBalance(selectedCategory?.id ?? '', now.getFullYear(), now.getMonth() + 1, allocations, payments, requests);
+  // When a sub-item is chosen the request is measured against that line's own
+  // budget (Personnel → Plumber), not just the parent category pool.
+  const lineItemBudget = selectedLineItem ? lineItemBalance(selectedLineItem.id, now.getFullYear(), now.getMonth() + 1, itemAllocations, payments, requests) : null;
+  const remaining = lineItemBudget ? lineItemBudget.remaining : selectedCategory ? categoryBudget.remaining : site ? site.monthlyBudget - getSiteMonthSpend(site.id) : 0;
   const invoiceAmt = parseFloat(form.invoiceAmount.replace(/,/g, '')) || 0;
   const budgetWarning = invoiceAmt > 0 && invoiceAmt > remaining;
-  const vendorReady = form.vendorType === 'recurring'
+  const advanceFunded = Boolean(selectedLineItem?.advance_funded);
+  const vendorReady = advanceFunded || (form.vendorType === 'recurring'
     ? Boolean(effectiveVendorId)
-    : Boolean(form.oneTimeVendorName.trim() && form.oneTimeVendorBank.trim() && form.oneTimeVendorAccount.trim() && form.oneTimeVendorAccountName.trim());
+    : Boolean(form.oneTimeVendorName.trim() && form.oneTimeVendorBank.trim() && form.oneTimeVendorAccount.trim() && form.oneTimeVendorAccountName.trim()));
 
   // Price history: previous paid jobs with this vendor
   const priceHistory = requests
@@ -87,8 +111,9 @@ export default function CreateRequest() {
     const totalSaved = compressedImages.reduce((acc, img) => acc + (img.originalSize - img.compressedSize), 0);
     await createRequest({
       description: form.description + (form.details ? `\n\n${form.details}` : ''),
-      category: siteCategories.find(c => c.id === form.budgetCategoryId)?.name,
-      budgetCategoryId: form.budgetCategoryId,
+      category: selectedCategory?.name,
+      budgetCategoryId: selectedCategory?.id,
+      budgetLineItemId: selectedLineItem?.id,
       internalNote: form.internalNote.trim() || undefined,
       location: [(derivedFloor === 'Other' ? form.customFloor : derivedFloor), derivedSpace].filter(Boolean).join(' — ') || '',
       priority: form.priority,
@@ -109,6 +134,7 @@ export default function CreateRequest() {
       assetId: form.assetId || undefined,
       assetName: selectedAsset?.name,
       isBudgetWarning: budgetWarning,
+      isAdvanceRequest: advanceFunded,
       isIncident: form.isIncident,
       linkedIncidentId: form.isIncident && form.linkedIncidentId ? form.linkedIncidentId : undefined,
       attachmentFiles: [
@@ -117,6 +143,7 @@ export default function CreateRequest() {
       ],
       storageSaved: totalSaved,
     });
+    sessionStorage.removeItem(draftKey);
     navigate('/fm/requests');
     } catch (e) { setSaveError(e instanceof Error ? e.message : 'Request could not be saved'); }
     finally { setSaving(false); }
@@ -159,32 +186,39 @@ export default function CreateRequest() {
               </div>
               <div className="row2">
                 <div className="form-field">
-                  <label>Category <span className="req">*</span></label>
-                  <select className="sel" value={form.budgetCategoryId} disabled={budgetLoading || !!budgetError} onChange={e => setForm(f => ({ ...f, budgetCategoryId: e.target.value, category: siteCategories.find(c => c.id === e.target.value)?.name ?? '' }))}>
-                    <option value="">Select category…</option>
-                    {siteCategories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
-                  </select>
-                  {form.budgetCategoryId && <p className="text-xs text-slate-500">Category balance: <span className={categoryBudget.remaining < 0 ? 'text-red-600 font-semibold' : ''}>{formatCurrency(categoryBudget.remaining)}</span>{categoryBudget.remaining < 0 ? ' — budget already exceeded' : ''}. Your request amount is committed against this budget as soon as it is submitted.</p>}
+                  <label>{siteLineItems.length ? 'Budget line item' : 'Category'} <span className="req">*</span></label>
+                  {siteLineItems.length ? (
+                    <SearchableSelect className="sel" value={form.budgetLineItemId} disabled={budgetLoading || !!budgetError} onChange={e => { const item = siteLineItems.find(line => line.id === e.target.value); const category = siteCategories.find(c => c.id === item?.category_id); setForm(f => ({ ...f, budgetLineItemId: e.target.value, budgetCategoryId: item?.category_id ?? '', category: category?.name ?? '' })); }}>
+                      <option value="">Select line item…</option>
+                      {lineItemGroups.map(group => <optgroup key={group.category.id} label={`${group.category.code ? `${group.category.code} · ` : ''}${group.category.name}`}>{group.items.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}</optgroup>)}
+                    </SearchableSelect>
+                  ) : (
+                    <SearchableSelect className="sel" value={form.budgetCategoryId} disabled={budgetLoading || !!budgetError} onChange={e => setForm(f => ({ ...f, budgetCategoryId: e.target.value, budgetLineItemId: '', category: siteCategories.find(c => c.id === e.target.value)?.name ?? '' }))}>
+                      <option value="">Select category…</option>
+                      {siteCategories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+                    </SearchableSelect>
+                  )}
+                  {selectedCategory && <p className="text-xs text-slate-500">{selectedLineItem ? <>{selectedLineItem.name} balance: <span className={lineItemBudget && lineItemBudget.remaining < 0 ? 'text-red-600 font-semibold' : ''}>{formatCurrency(lineItemBudget?.remaining ?? 0)}</span>{lineItemBudget && lineItemBudget.remaining < 0 ? ' — budget already exceeded' : ''} · </> : null}{selectedCategory.name} total: {formatCurrency(categoryBudget.remaining)}. Your request amount is committed against {selectedLineItem ? 'the line-item' : 'this'} budget as soon as it is submitted.</p>}
                   {!budgetLoading && !siteCategories.length && <p className="text-xs text-amber-700">Ask Finance to create budget categories for this facility before submitting a request.</p>}
                   {(budgetError || saveError) && <p role="alert" className="text-xs text-red-600">{saveError || budgetError}</p>}
                 </div>
                 <div className="form-field">
                   <label>Priority <span className="req">*</span></label>
-                  <select className="sel" value={form.priority} onChange={e => setForm(f => ({ ...f, priority: e.target.value as Priority }))}>
+                  <SearchableSelect className="sel" value={form.priority} onChange={e => setForm(f => ({ ...f, priority: e.target.value as Priority }))}>
                     <option value="low">Low</option>
                     <option value="medium">Medium</option>
                     <option value="high">High</option>
                     <option value="critical">Critical</option>
-                  </select>
+                  </SearchableSelect>
                 </div>
                 <div className="form-field">
                   <label>Floor</label>
-                  <select className="sel" value={form.floor || derivedFloor} onChange={e => setForm(f => ({ ...f, floor: e.target.value }))}>
+                  <SearchableSelect className="sel" value={form.floor || derivedFloor} onChange={e => setForm(f => ({ ...f, floor: e.target.value }))}>
                     <option value="">Select floor…</option>
                     {derivedFloor && !floorOptions.includes(derivedFloor) && <option value={derivedFloor}>{derivedFloor}</option>}
                     {floorOptions.map(floor => <option key={floor} value={floor}>{floor}</option>)}
                     <option value="Other">Other / custom</option>
-                  </select>
+                  </SearchableSelect>
                   {form.floor === 'Other' && <input className="inp" style={{ marginTop: 6 }} placeholder="Enter floor" value={form.customFloor} onChange={e => setForm(f => ({ ...f, customFloor: e.target.value }))} required />}
                 </div>
                 <div className="form-field">
@@ -193,13 +227,13 @@ export default function CreateRequest() {
                 </div>
                 <div className="form-field">
                   <label>Asset</label>
-                  <select className="sel" value={form.assetId} onChange={e => {
+                  <SearchableSelect className="sel" value={form.assetId} onChange={e => {
                     const asset = siteAssets.find(item => item.id === e.target.value);
                     setForm(f => ({ ...f, assetId: e.target.value, floor: asset?.floor ?? f.floor, space: asset?.location ?? f.space }));
                   }}>
                     <option value="">No asset linked</option>
                     {siteAssets.map(a => <option key={a.id} value={a.id}>{a.name}{a.floor ? ` — ${a.floor}` : ''}{a.location ? `, ${a.location}` : ''}</option>)}
-                  </select>
+                  </SearchableSelect>
                   <span style={{ fontSize: 10.5, color: 'var(--gh-muted)' }}>Filtered to assets at {site?.name ?? 'this site'}</span>
                 </div>
               </div>
@@ -232,7 +266,13 @@ export default function CreateRequest() {
           {/* Step 3 — Vendor selection */}
           <div className="card" style={cardStyle}>
             <div className="card-hd"><div><div className="card-title">Vendor selection</div></div>{stepBadge(3)}</div>
-            <div style={{ border: '1px solid var(--gh-border)', borderRadius: 'var(--r)', overflow: 'hidden' }}>
+            {advanceFunded && (
+              <div className="warn-banner" style={{ marginBottom: 10 }}>
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span><strong>{selectedLineItem?.name}</strong> is paid from your utilities float — Finance sends the money to your account and you pay the provider. No vendor or PO is needed; attach the bill/receipt as evidence.</span>
+              </div>
+            )}
+            <div style={{ border: '1px solid var(--gh-border)', borderRadius: 'var(--r)', overflow: 'hidden', display: advanceFunded ? 'none' : undefined }}>
               <div className="vendor-tabs">
                 <div className={`vtab ${form.vendorType === 'recurring' ? 'active' : ''}`} onClick={() => setForm(f => ({ ...f, vendorType: 'recurring' }))}>Recurring vendor</div>
                 <div className={`vtab ${form.vendorType === 'one_time' ? 'active' : ''}`} onClick={() => setForm(f => ({ ...f, vendorType: 'one_time', vendorId: '' }))}>One-time / new</div>
@@ -243,23 +283,23 @@ export default function CreateRequest() {
                     <div className={`toggle-row ${form.slaAvailable ? 'on' : ''}`} style={{ marginBottom: 10 }} onClick={() => setForm(f => ({ ...f, slaAvailable: !f.slaAvailable, vendorId: '' }))} role="switch" aria-checked={form.slaAvailable}>
                       <FileCheck size={17} style={{ color: form.slaAvailable ? 'var(--green)' : 'var(--gh-muted)' }} aria-hidden="true" />
                       <div style={{ flex: 1 }}>
-                        <p style={{ fontSize: 12.5, fontWeight: 500 }}>SLA available</p>
-                        <span style={{ fontSize: 11, color: 'var(--gh-muted)' }}>Filter vendors to active SLA contracts matching the selected category.</span>
+                        <p style={{ fontSize: 12.5, fontWeight: 500 }}>Service level agreement available</p>
+                        <span style={{ fontSize: 11, color: 'var(--gh-muted)' }}>Filter vendors to active service level agreements matching the selected category.</span>
                       </div>
                       <div className={`tog ${form.slaAvailable ? 'on' : ''}`}><div className="tog-knob" /></div>
                     </div>
                     <div className="form-field">
                       <label>Select from directory</label>
-                      <select className="sel" value={effectiveVendorId} onChange={e => setForm(f => ({ ...f, vendorId: e.target.value }))}>
+                      <SearchableSelect className="sel" value={effectiveVendorId} onChange={e => setForm(f => ({ ...f, vendorId: e.target.value }))}>
                         <option value="">Select vendor…</option>
                         {availableVendors.map(v => <option key={v.id} value={v.id}>{vendorLabel(v)}{v.category ? ` — ${v.category}` : ''}</option>)}
-                      </select>
-                      {form.slaAvailable && <span style={{ fontSize: 10.5, color: 'var(--gh-muted)' }}>{slaVendors.length} active SLA vendor{slaVendors.length === 1 ? '' : 's'} for {form.category || 'all categories'}</span>}
+                      </SearchableSelect>
+                      {form.slaAvailable && <span style={{ fontSize: 10.5, color: 'var(--gh-muted)' }}>{slaVendors.length} vendor{slaVendors.length === 1 ? '' : 's'} with an active service level agreement covering {form.category || 'all categories'}</span>}
                     </div>
                   </>
                 )}
                 {form.vendorType === 'one_time' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div className="form-field"><label>Vendor name <span className="req">*</span></label><input className="inp" value={form.oneTimeVendorName} onChange={e => setForm(f => ({ ...f, oneTimeVendorName: e.target.value }))} /></div>
                     <div className="form-field"><label>Contact person</label><input className="inp" value={form.oneTimeVendorContact} onChange={e => setForm(f => ({ ...f, oneTimeVendorContact: e.target.value }))} /></div>
                     <div className="form-field"><label>Phone</label><input className="inp" value={form.oneTimeVendorPhone} onChange={e => setForm(f => ({ ...f, oneTimeVendorPhone: e.target.value }))} /></div>
@@ -321,7 +361,7 @@ export default function CreateRequest() {
             {budgetWarning && (
               <div className="warn-banner" style={{ marginTop: 8 }}>
                 <AlertTriangle size={14} aria-hidden="true" />
-                <span>This invoice will exceed the remaining budget ({formatCurrency(remaining)} left). It will be flagged for review.</span>
+                <span>This invoice will exceed the remaining {selectedLineItem ? `${selectedLineItem.name} line-item` : 'category'} budget ({formatCurrency(remaining)} left). It will be flagged for review.</span>
               </div>
             )}
           </div>
@@ -339,10 +379,10 @@ export default function CreateRequest() {
             {form.isIncident && (
               <div className="form-field" style={{ marginTop: 10 }}>
                 <label>Select incident</label>
-                <select className="sel" value={form.linkedIncidentId} onChange={e => setForm(f => ({ ...f, linkedIncidentId: e.target.value }))}>
+                <SearchableSelect className="sel" value={form.linkedIncidentId} onChange={e => setForm(f => ({ ...f, linkedIncidentId: e.target.value }))}>
                   <option value="">{openIncidents.length ? 'Select an open incident…' : 'No open incidents — a new report will be created'}</option>
                   {openIncidents.map(i => <option key={i.id} value={i.id}>{i.title} — logged {formatDate(i.createdAt)}</option>)}
-                </select>
+                </SearchableSelect>
                 <span style={{ fontSize: 10.5, color: 'var(--gh-muted)' }}>
                   {openIncidents.length ? 'Pick the incident this request is fixing. To log a new incident instead, use the Incidents page first.' : 'No open incident exists at this site — a new incident report will be created and linked automatically.'}
                 </span>
@@ -352,7 +392,7 @@ export default function CreateRequest() {
 
           <div style={{ display: 'flex', gap: 9 }}>
             <button className="btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => navigate(-1)}>Cancel</button>
-            <button className="btn-acc" style={{ flex: 2, justifyContent: 'center' }} onClick={handleSubmit} disabled={saving || budgetLoading || !!budgetError || !form.description.trim() || !siteCategories.some(c => c.id === form.budgetCategoryId) || !vendorReady || invoiceAmt <= 0}>
+            <button className="btn-acc" style={{ flex: 2, justifyContent: 'center' }} onClick={handleSubmit} disabled={saving || budgetLoading || !!budgetError || !form.description.trim() || !selectedCategory || (siteLineItems.length > 0 && !selectedLineItem) || !vendorReady || invoiceAmt <= 0}>
               <Send size={13} aria-hidden="true" /> Submit request
             </button>
           </div>

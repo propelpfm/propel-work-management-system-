@@ -1,4 +1,5 @@
 import { REPORT_LOGO } from './logo';
+import { slaExpiry, type SLAReportRow } from '../../../lib/slaReporting';
 
 export type ItemStatus = 'good' | 'acceptable' | 'correction' | 'critical' | 'na';
 
@@ -23,6 +24,7 @@ export interface MoneyLine { id: string; date: string; desc: string; amt: number
 export interface Invoice { id: string; task: string; vendor: string; cost: number | ''; terms: string; validity: string; status: string; }
 export interface Outstanding { id: string; item: string; req: string; taken: string; }
 export interface Cert { id: string; name: string; no: string; issue: string; exp: string; note: string; freq: string; }
+export interface StackingRow { floor: string; wing: string; occupant: string; unitType: string; areaSqm: number; vacant: boolean; }
 
 export interface ReportState {
   v: 1;
@@ -36,6 +38,9 @@ export interface ReportState {
   invoices: Invoice[];
   outstanding: Outstanding[];
   certs: Cert[];
+  slas?: SLAReportRow[];
+  slaAsOf?: string;
+  stacking?: StackingRow[];
   money: { openCo: number | ''; openPc: number | ''; pcReq: number | ''; coLines: MoneyLine[]; pcLines: MoneyLine[] };
 }
 
@@ -47,6 +52,7 @@ export const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const br = (t: unknown) => esc(t).replace(/\n/g, '<br>');
 
+const stackFloorOrder = (floor: string) => { const text = floor.trim().toLowerCase(); if (/^(ground|gf)/.test(text)) return 0; if (/^(b|basement)/.test(text)) return -Math.abs(parseInt(text.replace(/[^0-9-]/g, ''), 10) || 1); const match = text.match(/\d+/); return match ? parseInt(match[0], 10) : 1000; };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const daysIn = (p: string) => { const [y, m] = p.split('-').map(Number); return new Date(y, m, 0).getDate(); };
 export const monthName = (p: string) => { const [y, m] = p.split('-').map(Number); return `${MONTHS[m - 1]}, ${y}`; };
@@ -200,39 +206,42 @@ export function rollForward(S: ReportState): ReportState {
 
 /* ---------- printable document ---------- */
 const REPORT_CSS = `
-.fmr-root{font-family:Helvetica,Arial,sans-serif;color:#000;font-size:9pt}
+@font-face{font-family:'Effra';font-style:normal;font-weight:300;src:url('/fonts/Effra-Light.ttf') format('truetype'),url('/fonts/Lato-Light.ttf') format('truetype')}
+@font-face{font-family:'Effra';font-style:normal;font-weight:700;src:url('/fonts/Effra-Bold.ttf') format('truetype'),url('/fonts/Lato-Bold.ttf') format('truetype')}
+.fmr-root{font-family:'Effra',Helvetica,Arial,sans-serif;font-weight:300;color:#000;font-size:10.5pt}
 .fmr-root table{width:100%;border-collapse:collapse}
-.fmr-rt td,.fmr-rt th{border:1px solid #000;padding:3px 5px;vertical-align:top;font-size:8pt}
-.fmr-rt th{background:#f2f2f2;font-size:8pt}
-.fmr-rt .hdr td{background:#ffc000;text-align:center;font-weight:bold;font-size:9pt}
+.fmr-rt td,.fmr-rt th{border:1px solid #000;padding:3px 5px;vertical-align:top;font-size:9.5pt}
+.fmr-rt th{background:#f2f2f2;font-size:9.5pt}
+.fmr-rt .hdr td{background:#ffc000;text-align:center;font-weight:bold;font-size:10.5pt}
 .fmr-rt .band td{background:#ccc0da;font-weight:bold}
-.fmr-rt .cw{writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-weight:bold;font-size:7pt;padding:4px 1px}
-.fmr-rt .tick{text-align:center;font-size:10pt;width:22px}
+.fmr-rt .cw{writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-weight:bold;font-size:8pt;padding:4px 1px}
+.fmr-rt .tick{text-align:center;font-size:11.5pt;width:22px}
 .c-good{background:#ffff00}.c-acceptable{background:#92d050}.c-correction{background:#ffc000}.c-critical{background:#ff0000}.c-na{background:#00b0f0}
-.fmr-rt img{max-width:100%;max-height:34mm;display:block;margin:1px 0}
+.fmr-rt img{width:100%;height:26mm;object-fit:cover;object-position:center;display:block;margin:0 0 1mm;border:1px solid #ddd}
 .fmr-cover{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;height:180mm}
-.fmr-cover h1{font-size:15pt;letter-spacing:0;line-height:1.5;margin-bottom:8mm}
+.fmr-cover h1{font-size:17.5pt;letter-spacing:0;line-height:1.5;margin-bottom:8mm}
 .fmr-cover img.hero{max-width:150mm;max-height:82mm;object-fit:cover}
-.fmr-cover .by{margin-top:7mm;font-weight:bold;font-size:11pt}
+.fmr-cover .by{margin-top:7mm;font-weight:bold;font-size:13pt}
 .fmr-cover img.logo{width:60mm;margin:3mm 0 6mm}
-.fmr-cover .mon{font-size:14pt;font-weight:bold}
+.fmr-cover .mon{font-size:16.5pt;font-weight:bold}
 .fmr-toc{margin:16mm auto 0;max-width:150mm}
-.fmr-toc h2{font-size:11pt;margin-bottom:8mm;font-weight:normal}
-.fmr-toc div{display:flex;justify-content:space-between;border-bottom:1px dotted #999;padding:4mm 0 1mm;font-size:10pt}
-.fmr-ptitle{text-align:center;font-weight:bold;font-size:10pt;margin-bottom:3mm}
-.fmr-kv td{border:1px solid #000;padding:3px 6px;font-size:8.5pt}
+.fmr-toc h2{font-size:13pt;margin-bottom:8mm;font-weight:normal}
+.fmr-toc div{display:flex;justify-content:space-between;border-bottom:1px dotted #999;padding:4mm 0 1mm;font-size:11.5pt}
+.fmr-pageno{display:none}
+.fmr-ptitle{text-align:center;font-weight:bold;font-size:11.5pt;margin-bottom:3mm}
+.fmr-kv td{border:1px solid #000;padding:3px 6px;font-size:10pt}
 .fmr-kv td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .fmr-kv .hd td{background:#f2f2f2;font-weight:bold;text-align:center}
-.fmr-fin td{padding:2px 4px;font-size:8.5pt;border:0}
+.fmr-fin td{padding:2px 4px;font-size:10pt;border:0}
 .fmr-fin .u{border-bottom:1px solid #000}
 .fmr-fin .uu{border-bottom:3px double #000}
 .fmr-fin .n{text-align:right;font-variant-numeric:tabular-nums}
-.fmr-sig{display:flex;justify-content:flex-end;gap:22mm;margin-top:12mm;font-size:8.5pt;text-align:center}
+.fmr-sig{display:flex;justify-content:flex-end;gap:22mm;margin-top:12mm;font-size:10pt;text-align:center}
 .fmr-sig div{border-top:1px solid #000;padding-top:2px;min-width:48mm}
 .fmr-bars{display:flex;align-items:flex-end;gap:14mm;height:46mm;padding:6mm 10mm 0;border-bottom:1px solid #999}
-.fmr-bars .b{flex:1;text-align:center;font-size:8pt}
+.fmr-bars .b{flex:1;text-align:center;font-size:9.5pt}
 .fmr-bars .fill{background:#4472c4;margin:0 auto;width:60%}
-.fmr-pnum{text-align:right;font-size:9pt;margin-top:4mm}
+.fmr-pnum{text-align:right;font-size:10.5pt;margin-top:4mm}
 .fmr-page{width:277mm;margin:0 auto 16px;padding:10mm;background:#fff;box-shadow:0 3px 10px rgba(0,0,0,.28)}
 `;
 
@@ -288,7 +297,7 @@ export function reportHtml(S: ReportState, photos: Record<string, string>): stri
 
   <div class="fmr-page"><div class="fmr-toc">
     <h2>TABLE OF CONTENT</h2>
-    ${['Operations Report', 'Diesel Consumption Analysis', 'General Energy Analysis', 'Invoices &amp; Approvals', 'List of Outstanding Works', 'Statutory Certificates', 'Financial Report'].map(t => `<div><span>${t}</span></div>`).join('')}
+    ${['Operations Report', 'Diesel Consumption Analysis', 'General Energy Analysis', 'Invoices &amp; Approvals', 'List of Outstanding Works', 'Statutory Certificates', 'Service level agreements', 'Stacking Plan', 'Financial Report'].map((t, i) => `<div><span>${t}</span><span>${i + 3}</span></div>`).join('')}
   </div></div>
 
   <div class="fmr-page">
@@ -363,12 +372,40 @@ export function reportHtml(S: ReportState, photos: Record<string, string>): stri
   </div>
 
   <div class="fmr-page">
+    <div class="fmr-ptitle">SERVICE LEVEL AGREEMENTS</div>
+    <p>Agreement snapshot as of ${esc(S.slaAsOf || 'not recorded')} (Nigeria time). Green: more than 60 days; amber: 0–60 days; red: expired.</p>
+    <table class="fmr-rt"><thead><tr><th>Vendor name</th><th>Service category</th><th>Start date</th><th>Expiration date</th><th>Days left</th></tr></thead><tbody>
+    ${(S.slas ?? []).map(sla => { const expiry = slaExpiry(sla.expiryDate, S.slaAsOf ?? ''); return `<tr><td>${esc(sla.vendorName)}</td><td>${esc(sla.category)}</td><td>${esc(sla.startDate || '—')}</td><td>${esc(sla.expiryDate || '—')}</td><td style="color:${expiry.colour};font-weight:bold">${esc(expiry.label)}</td></tr>`; }).join('') || '<tr><td colspan="5">No service level agreements recorded in this report.</td></tr>'}
+    </tbody></table>
+  </div>
+
+  <div class="fmr-page">
+    <div class="fmr-ptitle">STACKING PLAN</div>
+    ${(() => {
+      const rows = S.stacking ?? [];
+      if (!rows.length) return '<p>No stacking plan recorded for this facility.</p>';
+      const onFloor = rows.filter(r => r.floor.trim() && r.wing.trim());
+      const floors = [...new Set(onFloor.map(r => r.floor.trim()))].sort((a, b) => stackFloorOrder(b) - stackFloorOrder(a) || a.localeCompare(b));
+      const wings = [...new Set(onFloor.map(r => r.wing.trim()))].sort((a, b) => a.localeCompare(b));
+      const other = rows.filter(r => !r.floor.trim() || !r.wing.trim());
+      const area = (list: StackingRow[]) => list.reduce((t, r) => t + r.areaSqm, 0);
+      const vacantArea = area(rows.filter(r => r.vacant));
+      const cell = (floor: string, wing: string) => onFloor.filter(r => r.floor.trim() === floor && r.wing.trim() === wing);
+      const body = floors.map(floor => `<tr><td><b>${esc(floor)}</b></td>${wings.map(wing => `<td>${cell(floor, wing).map(r => `<div style="margin-bottom:2mm;${r.vacant ? 'color:#b45309;font-weight:bold' : ''}">${esc(r.occupant || 'VACANT')}<br><span style="font-size:7pt;color:#555">${esc(r.unitType)}${r.areaSqm ? ` · ${r.areaSqm.toLocaleString()} m²` : ''}</span></div>`).join('') || '<span style="color:#999">—</span>'}</td>`).join('')}<td style="text-align:right;font-weight:bold">${area(onFloor.filter(r => r.floor.trim() === floor)).toLocaleString()}</td></tr>`).join('');
+      const totals = `<tr style="border-top:2px solid #333"><td><b>Total (m²)</b></td>${wings.map(wing => `<td><b>${area(onFloor.filter(r => r.wing.trim() === wing)).toLocaleString()}</b></td>`).join('')}<td style="text-align:right"><b>${area(onFloor).toLocaleString()}</b></td></tr>`;
+      const extras = other.length ? `<p style="margin-top:4mm"><b>Other / shared spaces:</b> ${other.map(r => `${esc(r.occupant || r.floor || r.wing ? r.occupant || 'Shared space' : 'Shared space')} (${esc(r.unitType)}${r.areaSqm ? `, ${r.areaSqm.toLocaleString()} m²` : ''})`).join('; ')}</p>` : '';
+      return `<table class="fmr-rt"><thead><tr><th>Floor</th>${wings.map(wing => `<th>${esc(wing)}</th>`).join('')}<th style="text-align:right">Area (m²)</th></tr></thead><tbody>${body}</tbody><tfoot>${totals}</tfoot></table><p>Total lettable ${area(rows).toLocaleString()} m² · occupied ${(area(rows) - vacantArea).toLocaleString()} m² · vacant ${vacantArea.toLocaleString()} m².</p>${extras}`;
+    })()}
+  </div>
+
+  <div class="fmr-page">
     <div class="fmr-ptitle">FINANCIAL REPORT FOR ${per.toUpperCase()}</div>
     <table class="fmr-rt"><tr><th>Date</th><th>Description</th><th>Amount (NGN)</th></tr>
       <tr><td></td><td><b>Opening balance — company account</b></td><td style="text-align:right"><b>${money(S.money.openCo)}</b></td></tr>
       ${S.money.coLines.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.desc)}</td><td style="text-align:right">${money(r.amt)}</td></tr>`).join('')}
       <tr><td></td><td><b>Total payments</b></td><td style="text-align:right"><b>${money(coTot)}</b></td></tr>
-      <tr><td></td><td><b>Closing balance</b></td><td style="text-align:right"><b>${money(coClose)}</b></td></tr>
+      <tr><td></td><td><b>Closing balance — company account</b></td><td style="text-align:right"><b>${money(coClose)}</b></td></tr>
+      <tr class="band"><td colspan="3" style="background:#ccc0da;font-weight:bold;text-align:center;letter-spacing:.5px">PETTY CASH ACCOUNT</td></tr>
       <tr><td></td><td><b>Petty cash — opening</b></td><td style="text-align:right"><b>${money(S.money.openPc)}</b></td></tr>
       <tr><td></td><td>Petty cash requested</td><td style="text-align:right">${money(S.money.pcReq)}</td></tr>
       ${S.money.pcLines.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.desc)}</td><td style="text-align:right">${money(r.amt)}</td></tr>`).join('')}
@@ -385,6 +422,6 @@ export function reportHtml(S: ReportState, photos: Record<string, string>): stri
 
 export function fullDocument(S: ReportState, photos: Record<string, string>): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>FM Report ${S.period} — ${esc(S.meta.building)}</title>
-<style>${REPORT_CSS}@media print{.fmr-page{page-break-after:always;width:auto;padding:0;box-shadow:none;margin:0}.fmr-page:last-child{page-break-after:auto}tr,img{page-break-inside:avoid}@page{size:A4 landscape;margin:9mm}}</style>
-</head><body><div class="fmr-root">${reportHtml(S, photos)}</div></body></html>`;
+<style>${REPORT_CSS}@media print{.fmr-page{page-break-after:always;width:auto;padding:0;box-shadow:none;margin:0}.fmr-page:last-child{page-break-after:auto}tr,img{page-break-inside:avoid}.fmr-pageno{display:block;position:fixed;bottom:0;left:0;right:0;text-align:center;font-size:9.5pt;color:#666}.fmr-pageno .n::after{content:counter(page)}@page{size:A4 landscape;margin:9mm}}</style>
+</head><body><div class="fmr-root">${reportHtml(S, photos)}</div><div class="fmr-pageno">Page <span class="n"></span></div></body></html>`;
 }

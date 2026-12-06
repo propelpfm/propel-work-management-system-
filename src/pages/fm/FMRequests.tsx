@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Search, Filter, Paperclip } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { StatusBadge, PriorityBadge } from '../../components/shared/Badges';
+import RequestReferences from '../../components/shared/RequestReferences';
 import { formatDate, getSlaStatus } from '../../utils/helpers';
 import type { RequestStatus } from '../../types';
 
@@ -15,7 +16,7 @@ export default function FMRequests() {
 
   const myRequests = requests.filter(r => r.siteId === siteId);
   const filtered = myRequests.filter(r => {
-    const matchSearch = r.requestNumber.toLowerCase().includes(search.toLowerCase()) ||
+    const matchSearch = r.requestNumber.toLowerCase().includes(search.toLowerCase()) || (r.purchaseOrder?.poNumber ?? '').toLowerCase().includes(search.toLowerCase()) ||
       r.description.toLowerCase().includes(search.toLowerCase());
     const matchStatus = statusFilter === 'all' || r.status === statusFilter;
     return matchSearch && matchStatus;
@@ -69,14 +70,14 @@ export default function FMRequests() {
 
       {/* Table */}
       <div className="card overflow-hidden">
-        <table className="w-full">
+        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Requests table"><table className="w-full">
           <thead>
             <tr>
               <th className="table-header rounded-tl-2xl">Request #</th>
               <th className="table-header">Description</th>
               <th className="table-header">Priority</th>
               <th className="table-header">Status</th>
-              <th className="table-header">SLA</th>
+              <th className="table-header">Service level</th>
               <th className="table-header rounded-tr-2xl">Date</th>
             </tr>
           </thead>
@@ -86,7 +87,7 @@ export default function FMRequests() {
               return (
                 <tr key={req.id} className="table-row" style={{ borderLeft: `3px solid ${req.priority === 'critical' ? '#ef4444' : req.priority === 'high' ? '#f97316' : req.priority === 'medium' ? '#f59e0b' : '#94a3b8'}` }} onClick={() => navigate(`/request/${req.id}`)}>
                   <td className="table-cell">
-                    <span className="font-bold text-brand-600 text-xs font-mono">{req.requestNumber}</span>
+                    <RequestReferences request={req} />
                   </td>
                   <td className="table-cell max-w-xs">
                     <div className="flex items-center gap-2">
@@ -127,7 +128,7 @@ export default function FMRequests() {
               </td></tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   );

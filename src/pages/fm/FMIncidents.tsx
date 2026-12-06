@@ -2,11 +2,14 @@ import { useState, type FormEvent } from 'react';
 import { AlertTriangle, CheckCircle, Loader2, Pencil, Plus, XCircle } from 'lucide-react';
 import { useStore, reportSaveError } from '../../store/useStore';
 import { uploadFile } from '../../lib/db';
-import { formatDateTime } from '../../utils/helpers';
+import { formatDateTime, getUserSiteIds } from '../../utils/helpers';
+import { ppmToday } from '../../lib/ppmMonitoring';
+import IncidentReportPanel from '../../components/shared/IncidentReportPanel';
 import { formatFileSize } from '../../utils/imageCompression';
 import ImageUpload from '../../components/shared/ImageUpload';
 import Lightbox from '../../components/shared/Lightbox';
 import type { Priority, Incident } from '../../types';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 const STATUS_COLORS: Record<Incident['status'], string> = {
   open: 'bg-red-100 text-red-700',
@@ -18,13 +21,23 @@ const STATUS_COLORS: Record<Incident['status'], string> = {
 const INCIDENT_CATEGORIES = ['Safety / injury', 'Security', 'Fire', 'Water leak / flood', 'Electrical fault', 'Equipment damage', 'Lift entrapment', 'Cleaning / hygiene', 'Pest control', 'Vandalism', 'Other'];
 
 export default function FMIncidents() {
-  const { currentUser, sites, incidents, requests, createIncident, updateIncident, activeSiteId } = useStore();
+  const { currentUser, users, sites, incidents, requests, createIncident, updateIncident, activeSiteId } = useStore();
+  const isSupervisor = currentUser?.role === 'supervisor';
+  const canEdit = ['facility_manager', 'admin'].includes(currentUser?.role ?? '');
+  const oversightIds = getUserSiteIds(currentUser, users, ppmToday());
+  const accessibleSites = isSupervisor && oversightIds.length ? sites.filter(site => oversightIds.includes(site.id)) : sites;
+  const [facilityFilter, setFacilityFilter] = useState('all');
+  const visibleFacility = accessibleSites.some(site => site.id === facilityFilter) ? facilityFilter : 'all';
   const siteId = activeSiteId ?? currentUser?.siteId;
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('');
   const [severity, setSeverity] = useState<Priority>('medium');
+  const [locationDetail, setLocationDetail] = useState('');
+  const [assessment, setAssessment] = useState('');
+  const [sequenceOfEvents, setSequenceOfEvents] = useState('');
+  const [securityMeasures, setSecurityMeasures] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<Incident | null>(null);
@@ -42,13 +55,14 @@ export default function FMIncidents() {
         originalSize: photo.originalSize,
         compressedSize: photo.compressedSize,
       })));
+      const reportFields = { locationDetail: locationDetail.trim(), assessment: assessment.trim(), sequenceOfEvents: sequenceOfEvents.trim(), securityMeasures: securityMeasures.trim() };
       if (editing) {
-        await updateIncident(editing.id, { title, description, category, severity, attachments: [...editing.attachments, ...newAttachments] });
+        await updateIncident(editing.id, { title, description, category, severity, ...reportFields, attachments: [...editing.attachments, ...newAttachments] });
         setEditing(null);
       } else {
-        await createIncident({ siteId, reportedBy: currentUser.id, title, description, category, severity, attachments: newAttachments });
+        await createIncident({ siteId, reportedBy: currentUser.id, title, description, category, severity, ...reportFields, attachments: newAttachments });
       }
-      setTitle(''); setDescription(''); setCategory(''); setSeverity('medium'); setPhotos([]); setShowForm(false);
+      setTitle(''); setDescription(''); setCategory(''); setSeverity('medium'); setLocationDetail(''); setAssessment(''); setSequenceOfEvents(''); setSecurityMeasures(''); setPhotos([]); setShowForm(false);
     } catch (error) {
       reportSaveError(error);
     } finally {
@@ -62,6 +76,10 @@ export default function FMIncidents() {
     setDescription(incident.description);
     setCategory(incident.category ?? '');
     setSeverity(incident.severity);
+    setLocationDetail(incident.locationDetail ?? '');
+    setAssessment(incident.assessment ?? '');
+    setSequenceOfEvents(incident.sequenceOfEvents ?? '');
+    setSecurityMeasures(incident.securityMeasures ?? '');
     setPhotos([]);
     setShowForm(true);
   };
@@ -72,7 +90,9 @@ export default function FMIncidents() {
     await updateIncident(incident.id, { status: 'closed', resolvedAt: new Date().toISOString(), resolutionNotes: note.trim() });
   };
 
-  const siteIncidents = incidents.filter(i => i.siteId === siteId);
+  const siteIncidents = incidents.filter(i => isSupervisor
+    ? (!oversightIds.length || oversightIds.includes(i.siteId)) && (visibleFacility === 'all' || i.siteId === visibleFacility)
+    : i.siteId === siteId);
   const incidentCategories = Array.from(new Set([...INCIDENT_CATEGORIES, ...siteIncidents.map(i => i.category).filter((c): c is string => Boolean(c))]));
   const filteredIncidents = categoryFilter === 'all' ? siteIncidents : siteIncidents.filter(i => (i.category ?? 'Uncategorised') === categoryFilter);
 
@@ -86,21 +106,26 @@ export default function FMIncidents() {
         </div>
       </div>
 
-      <button onClick={() => { setEditing(null); setTitle(''); setDescription(''); setCategory(''); setSeverity('medium'); setPhotos([]); setShowForm(true); }} className="btn-primary"><Plus size={14} />Log incident</button>
+      {canEdit && <button onClick={() => { setEditing(null); setTitle(''); setDescription(''); setCategory(''); setSeverity('medium'); setLocationDetail(''); setAssessment(''); setSequenceOfEvents(''); setSecurityMeasures(''); setPhotos([]); setShowForm(true); }} className="btn-primary"><Plus size={14} />Log incident</button>}
+      {isSupervisor && <label className="block text-sm font-semibold">Facility<SearchableSelect className="select mt-1" value={visibleFacility} onChange={event => setFacilityFilter(event.target.value)}><option value="all">All authorised facilities</option>{accessibleSites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</SearchableSelect></label>}
 
-      {showForm && (
+      {canEdit && showForm && (
         <form onSubmit={submit} className="card p-5 space-y-4">
           <div className="flex items-center justify-between"><h2 className="font-black text-slate-900">{editing ? 'Update incident report' : 'New incident'}</h2><button type="button" onClick={() => { setShowForm(false); setEditing(null); }}><XCircle size={18} className="text-slate-400" /></button></div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="form-group"><label className="label">Title</label><input className="input" value={title} onChange={e => setTitle(e.target.value)} required /></div>
             <div className="form-group"><label className="label">Category</label>
-              <select className="select" value={category} onChange={e => setCategory(e.target.value)} required>
+              <SearchableSelect className="select" value={category} onChange={e => setCategory(e.target.value)} required>
                 <option value="" disabled>Select category</option>
                 {INCIDENT_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-              </select></div>
-            <div className="form-group"><label className="label">Severity</label><select className="select" value={severity} onChange={e => setSeverity(e.target.value as Priority)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="critical">Critical</option></select></div>
+              </SearchableSelect></div>
+            <div className="form-group"><label className="label">Severity</label><SearchableSelect className="select" value={severity} onChange={e => setSeverity(e.target.value as Priority)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="critical">Critical</option></SearchableSelect></div>
           </div>
-          <div className="form-group"><label className="label">Description</label><textarea className="input" rows={3} value={description} onChange={e => setDescription(e.target.value)} required /></div>
+          <div className="form-group"><label className="label">Location within facility <span className="font-normal text-slate-400">(e.g. Gym, Basement car park)</span></label><input className="input" value={locationDetail} onChange={e => setLocationDetail(e.target.value)} /></div>
+          <div className="form-group"><label className="label">Description of the incident</label><textarea className="input" rows={3} value={description} onChange={e => setDescription(e.target.value)} required /></div>
+          <div className="form-group"><label className="label">Assessment of damages</label><textarea className="input" rows={3} value={assessment} onChange={e => setAssessment(e.target.value)} placeholder="What was damaged, safety risks and service impact" /></div>
+          <div className="form-group"><label className="label">Sequence of events</label><textarea className="input" rows={3} value={sequenceOfEvents} onChange={e => setSequenceOfEvents(e.target.value)} placeholder="How the incident was discovered and what happened next" /></div>
+          <div className="form-group"><label className="label">Security / safety measures taken</label><textarea className="input" rows={3} value={securityMeasures} onChange={e => setSecurityMeasures(e.target.value)} placeholder="Immediate corrective or protective actions" /></div>
           <div className="form-group"><label className="label">Photo evidence</label>
             {photos.map(photo => <div key={photo.file.name} className="file-uploaded"><span className="fname">{photo.file.name} · {formatFileSize(photo.compressedSize)}</span><span className="remove" onClick={() => setPhotos(current => current.filter(item => item.file !== photo.file))}>✕</span></div>)}
             <ImageUpload onUpload={() => {}} onCompress={setPhotos} maxFiles={5} compressionOptions={{ maxWidth: 1920, maxHeight: 1080, quality: 0.85, maxSizeKB: 500, format: 'jpeg' }} />
@@ -112,11 +137,11 @@ export default function FMIncidents() {
       <div className="card overflow-hidden">
         <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2"><AlertTriangle size={18} className="text-red-600" /><h2 className="font-black text-slate-900">Site incident log</h2></div>
-          <select className="input w-auto text-xs py-1.5" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
+          <SearchableSelect className="input w-auto text-xs py-1.5" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
             <option value="all">All categories</option>
             {incidentCategories.map(c => <option key={c} value={c}>{c}</option>)}
             <option value="Uncategorised">Uncategorised</option>
-          </select>
+          </SearchableSelect>
         </div>
         {filteredIncidents.length === 0 ? (
           <div className="p-10 text-center text-slate-500">{siteIncidents.length === 0 ? 'No incidents logged.' : 'No incidents in this category.'}</div>
@@ -164,6 +189,7 @@ export default function FMIncidents() {
                     {incident.status !== 'closed' && <button onClick={() => closeIncident(incident)} className="btn-secondary text-xs py-1">Close incident</button>}
                   </div>
                 )}
+                <IncidentReportPanel incident={incident} />
               </div>
             ))}
           </div>

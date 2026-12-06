@@ -79,7 +79,7 @@ export default function ProcurementDashboard() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-4 gap-4">
         <div className="stat-card">
           <div className="w-9 h-9 rounded-xl bg-brand-50 flex items-center justify-center mb-3">
             <ClipboardList size={16} className="text-brand-600" />
@@ -169,7 +169,7 @@ export default function ProcurementDashboard() {
           <div className="p-10 text-center text-sm text-slate-500">No purchase orders generated yet.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full">
+            <table className="w-full min-w-[720px]">
               <thead>
                 <tr className="border-b border-slate-100">
                   <th className="table-header">PO number</th>
@@ -206,7 +206,7 @@ export default function ProcurementDashboard() {
           <button onClick={() => navigate('/procurement/scorecard')} className="btn-ghost text-xs text-brand-600 font-bold">View all</button>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {vendors.slice(0, 6).map(v => (
+          {[...vendors].sort((a, b) => (b.totalJobsCompleted - a.totalJobsCompleted) || (b.totalAmountPaid - a.totalAmountPaid)).slice(0, 6).map(v => (
             <button key={v.id} onClick={() => navigate('/procurement/scorecard')} className="flex items-center justify-between py-2.5 px-3 rounded-xl hover:bg-slate-50 transition-colors text-left">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center flex-shrink-0">
@@ -219,12 +219,16 @@ export default function ProcurementDashboard() {
               </div>
               <div className="text-right flex-shrink-0 ml-2">
                 <p className="text-xs font-bold text-slate-700">{formatCurrency(v.totalAmountPaid)}</p>
-                <span className={`badge text-xs mt-0.5 ${
-                  v.riskScore === 'low' ? 'bg-emerald-100 text-emerald-700' :
-                  v.riskScore === 'medium' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'
-                }`}>
-                  {v.riskScore} risk
-                </span>
+                {v.totalJobsCompleted === 0 ? (
+                  <span className="badge text-xs mt-0.5 bg-slate-100 text-slate-500">Unrated</span>
+                ) : (
+                  <span className={`badge text-xs mt-0.5 ${
+                    v.riskScore === 'low' ? 'bg-emerald-100 text-emerald-700' :
+                    v.riskScore === 'medium' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'
+                  }`}>
+                    {v.riskScore} risk
+                  </span>
+                )}
               </div>
             </button>
           ))}

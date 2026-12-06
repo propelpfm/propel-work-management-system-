@@ -67,7 +67,7 @@ export default function VendorScorecardPage() {
   const issueNotice = (sla: FacilityVendorSLA) => {
     const reason = window.prompt('Breach notice text:', 'Consistent failure to meet the contracted response time. Improve performance or the contract will be reviewed.');
     if (reason === null) return;
-    const notice = { issuedBy: currentUser?.name ?? 'Procurement', at: new Date().toISOString(), reason: reason.trim() || 'Consistent SLA response breaches' };
+    const notice = { issuedBy: currentUser?.name ?? 'Procurement', at: new Date().toISOString(), reason: reason.trim() || 'Consistent service level response breaches' };
     void patch(sla, { breachNotices: [...(sla.breachNotices ?? []), notice] });
   };
 
@@ -76,8 +76,8 @@ export default function VendorScorecardPage() {
       <div className="dash-header">
         <div>
           <p className="text-white/50 text-xs font-bold uppercase tracking-widest mb-1">Procurement</p>
-          <h1 className="text-2xl font-black text-white tracking-tight">Vendor SLA scorecard</h1>
-          <p className="text-white/60 text-sm mt-1">Vendor delivery compliance per SLA. Pay-per-service jobs are scored payment → FM-confirmed completion; prepaid vendors from engagement → completion.</p>
+          <h1 className="text-2xl font-black text-white tracking-tight">Vendor service level scorecard</h1>
+          <p className="text-white/60 text-sm mt-1">Vendor delivery compliance per service level agreement. Pay-per-service jobs are scored payment → FM-confirmed completion; prepaid vendors from engagement → completion.</p>
         </div>
       </div>
 
@@ -137,7 +137,7 @@ export default function VendorScorecardPage() {
                   <AlertTriangle size={14} className="text-amber-600 flex-shrink-0 mt-0.5" />
                   <p className="text-xs text-amber-800">
                     {v?.name ?? 'This vendor'} has breached its {sla.responseSlaHours}-hour response target {breaches} times
-                    {sla.expiryDate ? ` and its SLA expires ${formatDate(sla.expiryDate)}` : ''}. Renewal terms should be renegotiated or the vendor replaced.
+                    {sla.expiryDate ? ` and its agreement expires ${formatDate(sla.expiryDate)}` : ''}. Renewal terms should be renegotiated or the vendor replaced.
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -160,7 +160,7 @@ export default function VendorScorecardPage() {
           </div>
         ))}
         {stats.length === 0 && (
-          <div className="card p-14 text-center text-sm text-slate-400 lg:col-span-2">No facility vendor SLAs yet — ask an FM to add SLAs under Facility → SLA.</div>
+          <div className="card p-14 text-center text-sm text-slate-400 lg:col-span-2">No facility vendor agreements yet — ask an FM to add agreements under Facility → Service level agreements.</div>
         )}
       </div>
     </div>

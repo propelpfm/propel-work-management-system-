@@ -7,9 +7,10 @@ interface Props {
   remaining: number;
   utilizationPct: number;
   compact?: boolean;
+  name?: string;
 }
 
-export default function BudgetWidget({ budget, spent, remaining, utilizationPct, compact }: Props) {
+export default function BudgetWidget({ budget, spent, remaining, utilizationPct, compact, name }: Props) {
   const level = budgetWarningLevel(utilizationPct);
 
   const barColor =
@@ -37,9 +38,9 @@ export default function BudgetWidget({ budget, spent, remaining, utilizationPct,
     return (
       <div className="rounded-2xl p-3 border transition-all duration-200"
         style={{ background: tonalBg, borderColor: `${barColor}22` }}>
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Annual budget</span>
-          <span className={`text-xs font-black ${textColor}`}>{utilizationPct}%</span>
+        <div className="flex items-center justify-between mb-2 gap-2">
+          <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 truncate">{name ? `${name} — annual budget` : 'Annual budget'}</span>
+          <span className={`text-xs font-black ${textColor} flex-shrink-0`}>{utilizationPct}%</span>
         </div>
         {/* Segmented bar */}
         <div className="w-full bg-white/50 rounded-full h-1.5 overflow-hidden">

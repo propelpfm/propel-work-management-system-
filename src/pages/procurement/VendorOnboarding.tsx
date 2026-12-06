@@ -3,12 +3,13 @@ import { Award, Pencil, Search, Store, User, XCircle } from 'lucide-react';
 import { useStore, reportSaveError } from '../../store/useStore';
 import { formatCurrency, vendorMatches } from '../../utils/helpers';
 import type { Vendor } from '../../types';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 const CATEGORIES = ['Electrical', 'Plumbing', 'HVAC & MEP', 'Lock & access', 'Cleaning & janitorial', 'Pool & water', 'Generator', 'Lift maintenance', 'Horticulture', 'Fumigation', 'Civil / building works', 'Diesel supply', 'Other'];
 const BANKS = ['Access Bank', 'First Bank', 'GTBank', 'UBA', 'Zenith Bank', 'Union Bank', 'Fidelity Bank', 'Ecobank'];
 
 export default function VendorOnboarding() {
-  const { currentUser, vendors, users, upsertVendor } = useStore();
+  const { currentUser, vendors, vendorFieldDefs, users, upsertVendor } = useStore();
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Vendor | null>(null);
   const [saving, setSaving] = useState(false);
@@ -39,6 +40,7 @@ export default function VendorOnboarding() {
         bankName: form.bank.value, accountNumber: form.accountNo.value, accountName: form.accountName.value,
         contactPerson: form.contactPerson.value, phone: form.phone.value, email: form.email.value.trim(), alias: form.alias.value.trim(), tin: form.tin.value,
         guarantorProfileId: form.guarantor.value || undefined,
+        customFields: { ...(editing?.customFields ?? {}), ...Object.fromEntries(vendorFieldDefs.filter(d => d.active).map(d => [d.id, (form[`cf_${d.id}`]?.value ?? '').trim()])) },
       });
       closeForm();
     } catch (error) {
@@ -67,20 +69,23 @@ export default function VendorOnboarding() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="form-group"><label className="label">Vendor / business name</label><input name="vendorName" className="input" defaultValue={editing?.name} required /></div>
             <div className="form-group"><label className="label">Also known as</label><input name="alias" className="input" defaultValue={editing?.alias} placeholder="Trading name or abbreviation" /></div>
-            <div className="form-group"><label className="label">Category</label><select name="category" className="select" defaultValue={editing?.category}>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
+            <div className="form-group"><label className="label">Category</label><SearchableSelect name="category" className="select" defaultValue={editing?.category}>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</SearchableSelect></div>
             <div className="form-group"><label className="label">Contact person</label><input name="contactPerson" className="input" defaultValue={editing?.contactPerson} /></div>
             <div className="form-group"><label className="label">Phone</label><input name="phone" className="input" defaultValue={editing?.phone} required /></div>
             <div className="form-group"><label className="label">Email</label><input name="email" type="email" className="input" defaultValue={editing?.email} /></div>
             <div className="form-group"><label className="label">RC number</label><input name="rcNumber" className="input" defaultValue={editing?.rcNumber} /></div>
             <div className="form-group"><label className="label">Tax ID / TIN</label><input name="tin" className="input" defaultValue={editing?.tin} /></div>
             <div className="form-group"><label className="label">Exemption notes</label><input name="exemptionNotes" className="input" defaultValue={editing?.exemptionNotes} placeholder="Explain tax or compliance exemption" /></div>
-            <div className="form-group"><label className="label">FM guarantor</label><select name="guarantor" className="select" defaultValue={editing?.guarantorProfileId ?? ''}><option value="">Select FM</option>{users.filter(u => u.role === 'facility_manager').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
+            <div className="form-group"><label className="label">FM guarantor</label><SearchableSelect name="guarantor" className="select" defaultValue={editing?.guarantorProfileId ?? ''}><option value="">Select FM</option>{users.filter(u => u.role === 'facility_manager').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</SearchableSelect></div>
+            {vendorFieldDefs.filter(d => d.active).map(d => (
+              <div key={d.id} className="form-group"><label className="label">{d.label}{d.required ? ' *' : ''}</label><input name={`cf_${d.id}`} className="input" defaultValue={editing?.customFields?.[d.id] ?? ''} required={d.required} /></div>
+            ))}
           </div>
           <div className="p-4 bg-slate-50 rounded-xl space-y-3">
             <p className="text-[10px] font-bold text-brand-600 tracking-widest">PAYMENT DETAILS</p>
             <div className="form-group"><label className="label">Account name</label><input name="accountName" className="input" defaultValue={editing?.accountName} required /></div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="form-group"><label className="label">Bank</label><select name="bank" className="select" defaultValue={editing?.bankName}>{BANKS.map(b => <option key={b} value={b}>{b}</option>)}</select></div>
+              <div className="form-group"><label className="label">Bank</label><SearchableSelect name="bank" className="select" defaultValue={editing?.bankName}>{BANKS.map(b => <option key={b} value={b}>{b}</option>)}</SearchableSelect></div>
               <div className="form-group"><label className="label">Account number</label><input name="accountNo" className="input" maxLength={10} defaultValue={editing?.accountNumber} required /></div>
             </div>
           </div>

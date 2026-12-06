@@ -5,6 +5,7 @@ import { uploadFile } from '../../lib/db';
 import Lightbox from '../../components/shared/Lightbox';
 import { formatDateTime } from '../../utils/helpers';
 import type { SupportTicket } from '../../types';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 const STATUS_COLORS: Record<SupportTicket['status'], string> = {
   open: 'bg-red-100 text-red-700',
@@ -63,7 +64,7 @@ export default function SupportTickets() {
         <form onSubmit={submit} className="card p-5 space-y-4">
           <div className="flex items-center justify-between"><h2 className="font-black text-slate-900">New ticket</h2><button type="button" onClick={() => setShowForm(false)}><XCircle size={18} className="text-slate-400" /></button></div>
           <div className="form-group"><label className="label">Subject</label><input className="input" value={subject} onChange={e => setSubject(e.target.value)} required /></div>
-          <div className="form-group"><label className="label">Priority</label><select className="select" value={priority} onChange={e => setPriority(e.target.value as SupportTicket['priority'])}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="blocking">Blocking</option></select></div>
+          <div className="form-group"><label className="label">Priority</label><SearchableSelect className="select" value={priority} onChange={e => setPriority(e.target.value as SupportTicket['priority'])}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="blocking">Blocking</option></SearchableSelect></div>
           <div className="form-group"><label className="label">Description</label><textarea className="input" rows={4} value={body} onChange={e => setBody(e.target.value)} required /></div>
           <div className="form-group"><label className="label">Screenshot or photo <span className="text-slate-400 font-normal">(optional)</span></label><input ref={fileRef} className="input" type="file" accept="image/*,.pdf" /></div>
           {error && <p className="text-xs text-red-600">{error}</p>}

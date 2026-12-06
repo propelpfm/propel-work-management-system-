@@ -7,8 +7,10 @@ import { StatusBadge, PriorityBadge } from '../../components/shared/Badges';
 import AuditTimeline from '../../components/shared/AuditTimeline';
 import RequestComments from '../../components/shared/RequestComments';
 import BudgetWidget from '../../components/shared/BudgetWidget';
+import { useSiteBudgets } from '../../lib/facilityFinance';
 import Lightbox from '../../components/shared/Lightbox';
 import DocPreview from '../../components/shared/DocPreview';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 import {
   formatCurrency, formatDateTime, formatDate,
   getSlaStatus, TAX_LABELS
@@ -44,12 +46,13 @@ export default function RequestDetail() {
         (!req.category || !sla.category || sla.category.toLowerCase() === req.category.toLowerCase())
       )
     : null;
-  const budgetSum = site ? {
-    budget: site.monthlyBudget,
-    spent: getSiteMonthSpend(site.id),
-    remaining: site.monthlyBudget - getSiteMonthSpend(site.id),
-    utilizationPct: site.monthlyBudget > 0 ? Math.round((getSiteMonthSpend(site.id) / site.monthlyBudget) * 100) : 0,
-  } : null;
+  const siteBudgets = useSiteBudgets();
+  const fb = site ? siteBudgets.get(site.id) : undefined;
+  const budgetSum = site ? (() => {
+    const budget = fb?.annual ?? site.monthlyBudget;
+    const spent = fb?.yearSpend ?? getSiteMonthSpend(site.id);
+    return { budget, spent, remaining: budget - spent, utilizationPct: budget > 0 ? Math.round((spent / budget) * 100) : 0 };
+  })() : null;
 
   if (!req) {
     return (
@@ -147,14 +150,14 @@ export default function RequestDetail() {
     }
   };
 
-  const downloadPO = () => {
+  const poHtml = () => {
     const po = req.purchaseOrder;
-    if (!po) return;
+    if (!po) return '';
     const fmtD = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     const num = (n: number) => n.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const vendorName = vendor?.name ?? req.vendorName ?? '—';
     const vendorTin = vendor?.tin?.trim() || 'N/A';
-    setPoDoc(`<!doctype html><html><head><meta charset="utf-8"><title>${po.poNumber}</title><style>
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${po.poNumber}</title><style>
       *{margin:0;padding:0;box-sizing:border-box}
       body{font-family:'Open Sans',Arial,Helvetica,sans-serif;color:#333;font-size:12px;background:#eee;display:flex;justify-content:center;padding:24px}
       .page{width:794px;min-height:1123px;background:#fff;position:relative;padding:64px 40px 48px 52px;box-shadow:0 2px 12px rgba(0,0,0,.15)}
@@ -178,7 +181,7 @@ export default function RequestDetail() {
         <div style="display:grid;grid-template-columns:1fr 150px;column-gap:16px;row-gap:14px;width:330px;margin-left:auto;margin-top:36px;font-size:12px">
           <div style="text-align:right">Date :</div><div style="text-align:left;font-weight:600">${fmtD(po.generatedAt)}</div>
           <div style="text-align:right">Delivery Date :</div><div style="text-align:left;font-weight:600">${fmtD(po.generatedAt)}</div>
-          <div style="text-align:right">Ref# :</div><div style="text-align:left;font-weight:600">${req.requestNumber}</div>
+          <div style="text-align:right">Request ref:</div><div style="text-align:left;font-weight:600">${req.requestNumber}</div>
           <div style="text-align:right">Vendor TIN/ Tax ID :</div><div style="text-align:left;font-weight:600">${vendorTin}</div>
         </div>
 
@@ -222,16 +225,22 @@ export default function RequestDetail() {
           <div style="text-align:right;padding:4px 0">Total</div><div style="text-align:right;padding:4px 10px 4px 0">NGN${num(po.amount)}</div>
         </div>
 
-        <div style="margin-top:56px">
-          <div style="font-size:13px">Terms &amp; Conditions</div>
-          <div style="font-size:12px;color:#444;margin-top:10px;line-height:1.6">Please make Payment to</div>
-          <div style="font-size:12px;color:#444;line-height:1.6">${vendor?.accountName || ''}</div>
-          <div style="font-size:12px;color:#444;line-height:1.6">${[vendor?.accountNumber, vendor?.bankName].filter(Boolean).join(' · ') || ''}</div>
-        </div>
-
         <div style="position:absolute;left:52px;right:40px;bottom:32px;border-top:1px solid #adadad;padding-top:6px;text-align:right;font-size:10px;color:#666">1</div>
       </div>
-      </body></html>`);
+      </body></html>`;
+  };
+
+  const viewPO = () => { const html = poHtml(); if (html) setPoDoc(html); };
+
+  const downloadPO = () => {
+    const html = poHtml();
+    if (!html || !req.purchaseOrder) return;
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `PO-${req.purchaseOrder.poNumber.replace(/[^a-z0-9_-]/gi, '_')}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -243,7 +252,9 @@ export default function RequestDetail() {
         </button>
         <div className="flex-1">
           <div className="flex items-center gap-3">
+            <p className="text-xs text-slate-500 font-semibold">Original request reference</p>
             <h1 className="page-title">{req.requestNumber}</h1>
+            <p className="text-sm text-slate-600 mt-1">PO number: <span className="font-semibold">{req.purchaseOrder?.poNumber || 'Not issued yet'}</span></p>
             <StatusBadge status={req.status} />
             <PriorityBadge priority={req.priority} />
             {req.isEmergencyBypass && (
@@ -277,7 +288,7 @@ export default function RequestDetail() {
             <div className="mt-3 flex flex-wrap gap-2">
               {req.category && <span className="badge bg-slate-100 text-slate-600">{req.category}</span>}
               {req.location && <span className="badge bg-blue-50 text-blue-700">{req.location}</span>}
-              {req.slaAvailable && <span className="badge bg-emerald-100 text-emerald-700">SLA linked</span>}
+              {req.slaAvailable && <span className="badge bg-emerald-100 text-emerald-700">Service level agreement linked</span>}
             </div>
             {(req.attachments?.length ?? 0) > 0 && (
               <div className="mt-3">
@@ -368,7 +379,7 @@ export default function RequestDetail() {
                   siteTechs.length === 0 ? (
                     <p className="text-xs text-slate-500">No active technicians at this facility — add one under People → Technicians.</p>
                   ) : (
-                    <select
+                    <SearchableSelect
                       className="select"
                       value={req.assignedTo ?? ''}
                       onChange={e => void assignTechnician(req.id, e.target.value || null).catch(reportSaveError)}
@@ -377,7 +388,7 @@ export default function RequestDetail() {
                       {siteTechs.map(t => (
                         <option key={t.id} value={t.id}>{t.name}{t.trade ? ` — ${t.trade}` : ''}</option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   )
                 ) : (
                   <p className="text-sm font-semibold text-slate-800">{assignedTech?.name ?? 'Unassigned'}{assignedTech?.trade ? <span className="text-xs font-normal text-slate-500"> · {assignedTech.trade}</span> : null}</p>
@@ -433,8 +444,11 @@ export default function RequestDetail() {
             <div className="card p-5">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="section-title">Purchase order</h2>
-                {role !== 'supervisor' && role !== 'technician' && (
-                  <button onClick={downloadPO} className="btn-primary text-xs"><FileText size={13} /> Download PO</button>
+                {role !== 'technician' && (
+                  <div className="flex gap-2">
+                    <button onClick={viewPO} className="btn-secondary text-xs"><FileText size={13} /> View PO</button>
+                    {role !== 'supervisor' && <button onClick={downloadPO} className="btn-primary text-xs"><FileText size={13} /> Download PO</button>}
+                  </div>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-4">
@@ -505,7 +519,7 @@ export default function RequestDetail() {
                   <CheckCircle size={13} /> Confirm work complete
                 </button>
               )}
-              {req.workCompletedAt && <p className="text-xs text-slate-500">Confirmed by FM — vendor SLA clock stops here.</p>}
+              {req.workCompletedAt && <p className="text-xs text-slate-500">Confirmed by FM — vendor service level clock stops here.</p>}
             </div>
           )}
 
@@ -574,7 +588,7 @@ export default function RequestDetail() {
               {/* Procurement: generate PO */}
               {(role === 'procurement' || role === 'admin') && req.status === 'PROCUREMENT_REVIEW' && (
                 <button onClick={() => void handleGeneratePO()} disabled={poBusy} className="btn-primary disabled:opacity-50">
-                  {poBusy ? 'Generating…' : 'Generate Purchase Order'}
+                  {poBusy ? 'Processing…' : req.purchaseOrder ? 'Send existing PO for approval' : 'Generate Purchase Order'}
                 </button>
               )}
               {/* Procurement: reject at review stage */}

@@ -1,22 +1,38 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { BookOpen, Users, Package, TrendingUp, TrendingDown, Landmark, BookMarked, BarChart3, Activity, Plus, Loader2, Trash2, Upload, Paperclip } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { BookOpen, Users, Package, TrendingUp, TrendingDown, Landmark, BookMarked, BarChart3, Activity, Plus, Loader2, Trash2, Pencil, Upload, Download, Paperclip } from 'lucide-react';
 import FinImport from './FinImport';
+import RecurringJournals from './RecurringJournals';
+import DocumentMigration from './DocumentMigration';
+import { ppmToday } from '../../lib/ppmMonitoring';
+import AccountingAuditExport from './AccountingAuditExport';
+import SectionLocks from './SectionLocks';
+import StatementView from './StatementView';
+import BankStatements from './BankStatements';
+import { balanceSheetRows, ledgerSummaryRows, profitLossRows } from '../../lib/financialStatements';
+import { auditCsv, auditExport } from '../../lib/accountingAudit';
+import { downloadFinanceWorkbook } from '../../lib/financeWorkbook';
+import { fetchAccountingAuditData, queuePaymentNotification } from '../../lib/db';
 import FinConnect from './FinConnect';
 import { useStore } from '../../store/useStore';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 import {
-  createFinContact, upsertFinItem, deleteFinItem, createFinDocument, updateFinDocument,
-  voidFinDocument, postJournal, logFinActivity, upsertFinBudget, upsertFinAccount, reclassifyFinLines, uploadFile,
-  upsertFinRecurring, deleteFinRecurring, voidFinJournalEntry, publishFinJournalEntry, type PostLine,
+  createFinContact, updateFinContact, deleteFinContact, upsertFinItem, deleteFinItem, createFinDocument, updateFinDocument, recordLinkedDocument,
+  voidFinDocument, postJournal, logFinActivity, upsertFinBudget, upsertFinAccount, updateFinAccount, deleteFinAccount, reclassifyFinLines, uploadFile,
+  upsertFinRecurring, deleteFinRecurring, voidFinJournalEntry, publishFinJournalEntry, saveManualJournal, reverseManualJournal, uploadJournalEvidence, attachJournalEvidence, openJournalEvidence,
+  submitFinJournalForApproval, approveFinJournal, rejectFinJournal, clearFinanceData, type PostLine,
 } from '../../lib/db';
 import { reportSaveError } from '../../store/useStore';
 import type { FinAccount, FinDocument, FinDocKind } from '../../types';
 
+const TB_TYPE_ORDER = ['Cash', 'Bank', 'Accounts Receivable', 'Other Current Asset', 'Fixed Asset', 'Accounts Payable', 'Other Current Liability', 'Long Term Liability', 'Equity', 'Income', 'Other Income', 'Cost of Goods Sold', 'Expense', 'Other Expense'];
 const fmt = (v: number) => `₦${v.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => ppmToday();
 const r2 = (v: number) => Math.round(v * 100) / 100;
-const addDays = (d: string, n: number) => { const t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() + n); return t.toISOString().slice(0, 10); };
+const addDays = (d: string, n: number) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 const PAYMENT_TERMS: [number, string][] = [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']];
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtMonth = (ym: string) => { const [y, m] = ym.split('-').map(Number); return `${MONTH_ABBR[(m || 1) - 1]} ${y}`; };
 
 type Tab = 'home' | 'connect' | 'contacts' | 'items' | 'projects' | 'sales' | 'purchases' | 'banking' | 'journals' | 'reports' | 'activity' | 'import' | 'lock';
 const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
@@ -39,7 +55,28 @@ const KIND_LABEL: Record<string, string> = { invoice: 'Invoice', receipt: 'Recei
 const STATUS_COLORS: Record<string, string> = {
   draft: 'bg-slate-100 text-slate-500', issued: 'bg-blue-100 text-blue-700', part_paid: 'bg-amber-100 text-amber-700',
   paid: 'bg-emerald-100 text-emerald-700', void: 'bg-red-100 text-red-600', published: 'bg-emerald-100 text-emerald-700',
+  pending_approval: 'bg-amber-100 text-amber-700',
 };
+
+function AccountSelect({ value, onChange, options, placeholder }: { value: string; onChange: (v: string) => void; options: { id: string; label: string }[]; placeholder?: string }) {
+  const listId = useId();
+  const [text, setText] = useState('');
+  const selected = options.find(o => o.id === value)?.label ?? '';
+  return (
+    <>
+      <input className="select" list={listId} placeholder={placeholder ?? 'Type to search code or name…'}
+        value={text || selected}
+        onChange={e => {
+          setText(e.target.value);
+          const hit = options.find(o => o.label === e.target.value);
+          if (hit) { onChange(hit.id); setText(''); }
+          else if (e.target.value === '') onChange('');
+        }}
+        onBlur={() => setText('')} />
+      <datalist id={listId}>{options.map(o => <option key={o.id} value={o.label} />)}</datalist>
+    </>
+  );
+}
 
 export default function FinanceLedger() {
   const { finAccounts, finJournalEntries, finJournalLines, finContacts, finItems, finDocuments, finBudgets, finActivity, finRecurring, currentUser, getBudgetSummaries, sites } = useStore();
@@ -49,31 +86,60 @@ export default function FinanceLedger() {
   const [pTab, pSub] = seg.split('/');
   const tab = (TABS.some(t => t.id === pTab) ? pTab : 'home') as Tab;
   const [busy, setBusy] = useState(false);
-  const [report, setReport] = useState<'tb' | 'pl' | 'bs' | 'acct' | 'ar' | 'ap' | 'cf' | 'ratios' | 'tax' | 'budget' | 'vendor'>('tb');
+  const [report, setReport] = useState<'tb' | 'pl' | 'bs' | 'gl' | 'acct' | 'ar' | 'ap' | 'cf' | 'ratios' | 'tax' | 'budget' | 'vendor'>('tb');
   const [acctId, setAcctId] = useState('');
   const [budId, setBudId] = useState('');
   const [budName, setBudName] = useState('');
-  const [budPeriod, setBudPeriod] = useState(String(new Date().getFullYear()));
+  const [budStart, setBudStart] = useState(`${new Date().getFullYear()}-01`);
+  const [budEnd, setBudEnd] = useState(`${new Date().getFullYear()}-12`);
   const [budFreq, setBudFreq] = useState<'monthly' | 'quarterly' | 'yearly'>('monthly');
   const [budLines, setBudLines] = useState<{ accountId: string; amount: string }[]>([{ accountId: '', amount: '' }]);
+  const [editContact, setEditContact] = useState<{ id: string; name: string; email: string; phone: string; address: string } | null>(null);
+  const [budDraft, setBudDraft] = useState<{ accountId: string; amount: string }[] | null>(null);
+  useEffect(() => setBudDraft(null), [budId]);
   const [expandId, setExpandId] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
   const [repSite, setRepSite] = useState('');
+  // 'company' is a pseudo-facility in report filters matching entries with no site —
+  // journal site_id has an FK to sites, so company spend is correctly stored as null.
+  const repSiteMatch = useCallback((sid?: string) => repSite === 'company' ? !sid : (sid ?? '') === repSite, [repSite]);
   const [tbExpand, setTbExpand] = useState<string | null>(null);
+  const [coaQuery, setCoaQuery] = useState('');
+  const [coaTypeFilter, setCoaTypeFilter] = useState('');
   const siteName = (id?: string) => sites.find(s => s.id === id)?.name ?? '—';
   // Open balance: issued total minus cash received and credits applied.
   // `total` itself never changes after posting — credits live in payload.creditsApplied.
   const openBal = (d: FinDocument) => r2(Math.max(0, d.total - d.paid - Number(d.payload.creditsApplied ?? 0)));
   const siteByDocId = useMemo(() => new Map(finDocuments.map(d => [d.id, d.siteId])), [finDocuments]);
-  const [lockDate, setLockDate] = useState('');
+
   const [bulk, setBulk] = useState({ from: '', to: '' });
   const [itemAcc, setItemAcc] = useState('');
   const me = currentUser?.name ?? 'Finance';
+  const isAccountant = currentUser?.role === 'finance' && currentUser.financeLevel === 'accountant';
+  const canApprove = ['finance', 'admin'].includes(currentUser?.role ?? '') && currentUser?.financeLevel !== 'accountant';
+  const decideJournal = async (id: string, approve: boolean) => {
+    const reason = approve ? undefined : window.prompt('Reason for returning this journal to draft?') ?? undefined;
+    if (!approve && !reason?.trim()) return;
+    setBusy(true);
+    try { if (approve) await approveFinJournal(id); else await rejectFinJournal(id, reason!.trim()); }
+    catch (e) { reportSaveError(e); } finally { setBusy(false); }
+  };
 
   useEffect(() => {
-    if (tab === 'reports' && pSub && ['tb', 'pl', 'bs', 'acct', 'ar', 'ap', 'cf', 'ratios', 'tax', 'budget', 'vendor'].includes(pSub)) setReport(pSub as typeof report);
+    if (tab === 'reports' && pSub && ['tb', 'pl', 'bs', 'gl', 'acct', 'ar', 'ap', 'cf', 'ratios', 'tax', 'budget', 'vendor'].includes(pSub)) setReport(pSub as typeof report);
   }, [tab, pSub]);
 
+  const accountRows = useMemo(() => {
+    const rows: { account: FinAccount; depth: number }[] = [];
+    const visit = (parentId: string | undefined, depth: number) => {
+      for (const account of finAccounts.filter(a => a.parentId === parentId).sort((a, b) => a.code.localeCompare(b.code))) {
+        rows.push({ account, depth });
+        visit(account.id, depth + 1);
+      }
+    };
+    visit(undefined, 0);
+    return rows;
+  }, [finAccounts]);
   const byCode = useMemo(() => Object.fromEntries(finAccounts.map(a => [a.code, a])), [finAccounts]);
   const acct = (code: string) => byCode[code]?.id;
   const accName = (id?: string) => finAccounts.find(a => a.id === id)?.name ?? '—';
@@ -96,11 +162,22 @@ export default function FinanceLedger() {
     const net = new Map<string, number>();
     if (!repSite) return net;
     const published = new Map(finJournalEntries.filter(e => e.status === 'published').map(e => [e.id, siteByDocId.get(e.sourceId ?? '')]));
-    finJournalLines.filter(l => published.has(l.entryId) && (l.siteId ?? published.get(l.entryId) ?? '') === repSite).forEach(l => {
+    finJournalLines.filter(l => published.has(l.entryId) && repSiteMatch(l.siteId ?? published.get(l.entryId))).forEach(l => {
       net.set(l.accountId, (net.get(l.accountId) ?? 0) + l.debit - l.credit);
     });
     return net;
-  }, [repSite, finJournalEntries, finJournalLines, siteByDocId]);
+  }, [repSite, repSiteMatch, finJournalEntries, finJournalLines, siteByDocId]);
+  // Gross debit / credit movement per account (published entries, facility-aware) for the general ledger summary.
+  const grossByAccount = useMemo(() => {
+    const out = new Map<string, { dr: number; cr: number }>();
+    const published = new Map(finJournalEntries.filter(e => e.status === 'published').map(e => [e.id, siteByDocId.get(e.sourceId ?? '')]));
+    finJournalLines.filter(l => published.has(l.entryId) && (!repSite || repSiteMatch(l.siteId ?? published.get(l.entryId)))).forEach(l => {
+      const g = out.get(l.accountId) ?? { dr: 0, cr: 0 };
+      g.dr = Math.round((g.dr + l.debit) * 100) / 100; g.cr = Math.round((g.cr + l.credit) * 100) / 100;
+      out.set(l.accountId, g);
+    });
+    return out;
+  }, [repSite, repSiteMatch, finJournalEntries, finJournalLines, siteByDocId]);
   const repBal = (id: string) => repSite ? (balForSite.get(id) ?? 0) : bal(id);
   const natural = (a: FinAccount) => ['Cash', 'Bank', 'Accounts Receivable', 'Other Current Asset', 'Fixed Asset', 'Cost of Goods Sold', 'Expense', 'Other Expense'].includes(a.type) ? bal(a.id) : -bal(a.id);
 
@@ -115,22 +192,18 @@ export default function FinanceLedger() {
 
   // Audit-friendly CSV export of the full posted ledger.
   const downloadCsv = (name: string, rows: (string | number | undefined)[][]) => {
-    const esc = (v: string | number | undefined) => `"${String(v ?? '').replaceAll('"', '""')}"`;
-    const csv = rows.map(r => r.map(esc).join(',')).join('\n');
+    const [headers,...values] = rows;
+    const csv = auditCsv(headers.map(v=>String(v??'')),values);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     a.download = name; a.click(); URL.revokeObjectURL(a.href);
   };
-  const exportLedger = () => {
-    const entryById = new Map(finJournalEntries.map(e => [e.id, e]));
-    downloadCsv(`glasshouse-ledger-${today()}.csv`, [
-      ['Date', 'Entry', 'Source', 'Account', 'Debit', 'Credit', 'Facility', 'Memo'],
-      ...finJournalLines.map(l => {
-        const e = entryById.get(l.entryId);
-        if (!e || e.status !== 'published') return null;
-        return [e.date, e.no, e.source, accName(l.accountId), l.debit || '', l.credit || '', siteName(l.siteId ?? siteByDocId.get(e.sourceId ?? '')), l.memo ?? ''];
-      }).filter((r): r is NonNullable<typeof r> => r !== null),
-    ]);
+  const exportLedger = async () => {
+    try {
+      const data=await fetchAccountingAuditData();
+      const output=auditExport('ledger',data,{from:'',to:'',siteId:'',status:'published'});
+      downloadCsv(`propel-ledger-${today()}.csv`,[output.headers,...output.rows]);
+    } catch(e) { reportSaveError(e); }
   };
 
   const post = async (doc: Omit<FinDocument, 'id' | 'createdAt'>, lines: PostLine[]) => {
@@ -156,18 +229,49 @@ export default function FinanceLedger() {
   const [form, setForm] = useState<null | { kind: FinDocKind }>(null);
   const [editDocId, setEditDocId] = useState<string | null>(null);
   const [f, setF] = useState<Record<string, string>>({});
+  const [journalEvidence, setJournalEvidence] = useState<{ name: string; path: string }[]>([]);
+  const [accountType, setAccountType] = useState('Expense');
+  const [isSubAccount, setIsSubAccount] = useState(false);
+  const [parentAccount, setParentAccount] = useState('');
+  const [editAcc, setEditAcc] = useState<FinAccount | null>(null);
+  const coaFormRef = useRef<HTMLDivElement>(null);
+  const docFormRef = useRef<HTMLDivElement>(null);
+  const scrollToDocForm = useCallback(() => setTimeout(() => docFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50), []);
+  const [showZeroAccts, setShowZeroAccts] = useState(false);
+  const [wipeText, setWipeText] = useState('');
+  const [wipeSel, setWipeSel] = useState<Record<string, boolean>>({});
+  const [reversingId, setReversingId] = useState('');
+  const [reversalDate, setReversalDate] = useState('');
+  const [deferReversal, setDeferReversal] = useState(true);
   const [lines, setLines] = useState<{ accountId: string; amount: string; memo: string; dr?: string; cr?: string; qty?: string; rate?: string; disc?: string; itemId?: string; contactId?: string }[]>([{ accountId: '', amount: '', memo: '' }]);
-  const openForm = (kind: FinDocKind) => { setEditDocId(null); setForm({ kind }); setF({ date: today(), bankAccountId: 'acc_1100', cashAccountId: 'acc_1000' }); setLines([{ accountId: '', amount: '', memo: '' }]); };
+  const openForm = useCallback((kind: FinDocKind) => { setJournalEvidence([]); setEditDocId(null); setForm({ kind }); setF({ requestId: crypto.randomUUID(), date: today(), bankAccountId: 'acc_1100', cashAccountId: 'acc_1000' }); setLines([{ accountId: '', amount: '', memo: '' }]); scrollToDocForm(); }, [scrollToDocForm]);
+  const location = useLocation();
+  const prefillHandled = useRef(false);
+  useEffect(() => {
+    const pb = (location.state as { adminBill?: { ref: string; description: string; amount: number; vendorId: string; vendorName: string; accountId: string } } | null)?.adminBill;
+    if (!pb || prefillHandled.current) return;
+    const contact = finContacts.find(c => c.vendorId === pb.vendorId) ?? finContacts.find(c => c.name === pb.vendorName);
+    openForm('bill');
+    setF(v => ({ ...v, contactId: contact?.id ?? '', subject: pb.description, refNo: pb.ref }));
+    setLines([{ accountId: pb.accountId, amount: String(pb.amount), memo: `${pb.ref} · ${pb.description}` }]);
+    prefillHandled.current = true;
+  }, [location.state, finContacts, openForm]);
   const startEditDoc = (d: FinDocument) => {
     const ls = (d.payload.lines as { accountId: string; amount: string; memo?: string }[] | undefined) ?? [];
     setEditDocId(d.id); setForm({ kind: d.kind });
     setF({ no: d.no, date: d.date, dueDate: d.dueDate ?? '', contactId: d.contactId ?? '', siteId: d.siteId ?? '', memo: String(d.payload.memo ?? ''), orderNo: String(d.payload.orderNo ?? ''), refNo: String(d.payload.refNo ?? ''), subject: String(d.payload.subject ?? ''), salesperson: String(d.payload.salesperson ?? ''), customerNotes: String(d.payload.customerNotes ?? ''), termsText: String(d.payload.termsText ?? ''), expiryDate: String(d.payload.expiryDate ?? ''), terms: String(d.payload.terms ?? ''), vat: String(d.payload.vat ?? '0') });
     setLines(ls.length ? ls.map(l => ({ accountId: l.accountId, amount: String(l.amount), memo: l.memo ?? '' })) : [{ accountId: '', amount: '', memo: '' }]);
+    scrollToDocForm();
   };
 
   const submitDoc = async (asDraft = false) => {
     if (!form) return;
     const k = form.kind;
+    if (k === 'bill') {
+      if (!f.contactId) return alert('A bill needs a vendor. Pick one or register the vendor first.');
+      if (!f.subject?.trim()) return alert('A bill needs a subject — what is this bill for?');
+      if (!f.refNo?.trim() && !f.orderNo?.trim()) return alert("Enter the vendor's invoice / reference number, or the PO number if this bill comes from a purchase order.");
+    }
     // Editing an unposted document (quote / sales order / draft): update in place.
     if (editDocId) {
       const lns2 = lines.filter(l => l.accountId && Number(l.amount) > 0);
@@ -193,6 +297,20 @@ export default function FinanceLedger() {
       return;
     }
 
+    const settle = async () => {
+      const linked=finDocuments.find(d=>d.id===f.linkedDocId),credit=['credit_note','vendor_credit'].includes(k),sale=['receipt','credit_note'].includes(k);
+      if(!credit&&!linked)throw new Error('Link the receipt/payment to an invoice/bill. Unallocated advances are a separate workflow.');
+      const vat=credit?Number(f.vat||0):0,wht=credit?0:Number(f.wht||0),gross=r2(total+vat);
+      if(!f.no)setF(v=>({...v,no:base.no}));
+      await recordLinkedDocument(f.requestId,{
+        kind:k,no:base.no,sourceKey:f.requestId,date:base.date,contactId:base.contactId??linked?.contactId,siteId:base.siteId??linked?.siteId,currency:'NGN',total:gross,vat,discount:0,adjustment:0,wht,memo:f.memo,method:f.method,
+        controlAccountId:linked?.payload[sale?'arAccountId':'apAccountId']||(sale?(f.arAccountId||acct('1200')):(f.apAccountId||acct('2000'))),
+        bankAccountId:f.bankAccountId||acct('1100'),taxAccountId:linked?.payload.taxAccountId||acct(sale?'2100':'1330'),whtAccountId:f.whtAccountId||acct(sale?'1320':'2110'),
+        lines:credit?lns.map(l=>({accountId:l.accountId,amount:Number(l.amount),memo:l.memo})):[],expectedApplied:credit&&linked?gross:0,
+        allocations:linked?[{targetNo:linked.no,amount:gross,wht}]:[],
+      });
+      if(f.emailNotify==='yes'&&['receipt','payment'].includes(k)){queuePaymentNotification(base.no).then(m=>{if(m&&!m.startsWith('Payment notification queued'))alert(m);}).catch(reportSaveError);}
+    };
     let jl: PostLine[] = [];
     const status: FinDocument['status'] = 'issued';
     if (k === 'invoice') {
@@ -214,42 +332,13 @@ export default function FinanceLedger() {
       jl = [{ accountId: 'acc_6070', dr: amt, memo: `Depreciation — ${lns[0].memo ?? ''}` }, { accountId: 'acc_1510', cr: amt, memo: 'Accumulated depreciation' }];
       await post({ ...base, total: amt, status: 'paid', payload: { ...base.payload, assetAccountId: lns[0].accountId } }, jl);
     } else if (k === 'receipt') {
-      const wht = Number(f.wht || 0);
-      jl = [{ accountId: f.bankAccountId || acct('1100')!, dr: r2(total - wht), memo: 'Amount received' }, ...lns.map(l => ({ accountId: l.accountId, cr: Number(l.amount), memo: l.memo }))];
-      if (wht > 0) jl.splice(1, 0, { accountId: acct('1320')!, dr: wht, memo: 'WHT deducted by customer' });
-      const linked = finDocuments.find(d => d.id === f.linkedDocId);
-      if (linked) {
-        const paid = r2(linked.paid + total);
-        const settled = r2(paid + Number(linked.payload.creditsApplied ?? 0));
-        await updateFinDocument(linked.id, { paid, status: settled >= linked.total - 0.005 ? 'paid' : 'part_paid' }).catch(reportSaveError);
-      }
-      await post({ ...base, status: 'paid', paid: total }, jl);
+      await settle();
     } else if (k === 'credit_note') {
       // Reverses billed income: DR income lines (+ DR VAT output) / CR AR. Linked invoice's billed total drops.
-      const vat = Number(f.vat || 0); const t = r2(total + vat);
-      jl = [...lns.map(l => ({ accountId: l.accountId, dr: Number(l.amount), memo: l.memo }))];
-      if (vat > 0) jl.push({ accountId: acct('2100')!, dr: vat, memo: 'VAT output reversal' });
-      jl.push({ accountId: f.arAccountId || acct('1200')!, cr: t, memo: 'Credit to customer' });
-      const linked = finDocuments.find(d => d.id === f.linkedDocId);
-      if (linked) {
-        const applied = r2(Number(linked.payload.creditsApplied ?? 0) + t);
-        const settled = r2(linked.paid + applied);
-        await updateFinDocument(linked.id, { payload: { ...linked.payload, creditsApplied: applied }, status: settled >= linked.total - 0.005 ? 'paid' : linked.paid > 0 ? 'part_paid' : 'issued' }).catch(reportSaveError);
-      }
-      await post({ ...base, total: t, status: 'paid', payload: { ...base.payload, vat } }, jl);
+      await settle();
     } else if (k === 'vendor_credit') {
       // Vendor credit note: DR AP / CR expense lines (+ CR VAT input). Linked bill's total drops.
-      const vat = Number(f.vat || 0); const t = r2(total + vat);
-      jl = [{ accountId: f.apAccountId || acct('2000')!, dr: t, memo: 'Credit from vendor' }];
-      if (vat > 0) jl.push({ accountId: acct('1330')!, cr: vat, memo: 'VAT input reversal' });
-      jl.push(...lns.map(l => ({ accountId: l.accountId, cr: Number(l.amount), memo: l.memo })));
-      const linked = finDocuments.find(d => d.id === f.linkedDocId);
-      if (linked) {
-        const applied = r2(Number(linked.payload.creditsApplied ?? 0) + t);
-        const settled = r2(linked.paid + applied);
-        await updateFinDocument(linked.id, { payload: { ...linked.payload, creditsApplied: applied }, status: settled >= linked.total - 0.005 ? 'paid' : linked.paid > 0 ? 'part_paid' : 'issued' }).catch(reportSaveError);
-      }
-      await post({ ...base, total: t, status: 'paid', payload: { ...base.payload, vat } }, jl);
+      await settle();
     } else if (k === 'bill') {
       const vat = Number(f.vat || 0); const t = r2(total + vat);
       jl = [...lns.map(l => ({ accountId: l.accountId, dr: Number(l.amount), memo: l.memo }))];
@@ -257,16 +346,7 @@ export default function FinanceLedger() {
       jl.push({ accountId: f.apAccountId || acct('2000')!, cr: t });
       await post({ ...base, total: t, status, payload: { ...base.payload, vat } }, jl);
     } else if (k === 'payment') {
-      const wht = Number(f.wht || 0);
-      jl = [{ accountId: acct('2000')!, dr: total }, { accountId: f.bankAccountId || acct('1100')!, cr: r2(total - wht), memo: 'Amount paid' }];
-      if (wht > 0) jl.push({ accountId: acct('2110')!, cr: wht, memo: 'WHT withheld from vendor' });
-      const linked = finDocuments.find(d => d.id === f.linkedDocId);
-      if (linked) {
-        const paid = r2(linked.paid + total);
-        const settled = r2(paid + Number(linked.payload.creditsApplied ?? 0));
-        await updateFinDocument(linked.id, { paid, status: settled >= linked.total - 0.005 ? 'paid' : 'part_paid' }).catch(reportSaveError);
-      }
-      await post({ ...base, status: 'paid' }, jl);
+      await settle();
     } else if (k === 'expense') {
       const vat = Number(f.vat || 0); const t = r2(total + vat);
       jl = [...lns.map(l => ({ accountId: l.accountId, dr: Number(l.amount), memo: l.memo }))];
@@ -303,7 +383,7 @@ export default function FinanceLedger() {
       <span className="font-mono text-xs font-bold text-slate-500 w-20 flex-shrink-0">{d.no}</span>
       <span className="text-xs text-slate-400 w-20 flex-shrink-0">{d.date}</span>
       <span className="flex-1 font-semibold text-slate-700 truncate">{d.contactId ? contactName(d.contactId) : String(d.payload.memo ?? KIND_LABEL[d.kind])}</span>
-      {d.siteId && <span className="text-[11px] text-slate-400 whitespace-nowrap">{siteName(d.siteId)}</span>}
+      <span className="text-[11px] text-slate-400 whitespace-nowrap">{d.siteId ? siteName(d.siteId) : 'Company / admin'}</span>
       <span className="font-bold text-slate-900 tabular-nums">{fmt(d.total)}</span>
       {d.paid > 0 && d.total > 0 && d.status !== 'paid' && <span className="text-[11px] text-slate-400 tabular-nums">{fmt(d.paid)} paid · <span className="text-amber-700 font-semibold">{fmt(openBal(d))} due</span></span>}
       <span className={`badge ${STATUS_COLORS[d.status] ?? 'bg-slate-100 text-slate-500'}`}>{d.status.replace('_', ' ')}</span>
@@ -319,11 +399,23 @@ export default function FinanceLedger() {
               await postJournal({ no: d.no, source: 'bill', sourceId: d.id, date: d.date, ref: d.payload.memo as string | undefined, createdBy: me, siteId: d.siteId },
                 [...ls.map(l => ({ accountId: l.accountId, dr: Number(l.amount), memo: l.memo })), ...(vat > 0 ? [{ accountId: acct('1330')!, dr: vat, memo: 'VAT input' }] : []), { accountId: acct('2000')!, cr: d.total }]);
             }
-            await updateFinDocument(d.id, { status: 'issued' });
-            await logFinActivity(me, `Issued ${d.no}`, d.no);
+            if (!isAccountant) {
+              await updateFinDocument(d.id, { status: 'issued' });
+              await logFinActivity(me, `Issued ${d.no}`, d.no);
+            }
           } catch (e) { reportSaveError(e); }
-        }} className="text-[11px] font-bold text-brand-600 whitespace-nowrap">Issue</button>
+        }} className="text-[11px] font-bold text-brand-600 whitespace-nowrap">{isAccountant && ['invoice', 'bill'].includes(d.kind) ? 'Submit' : 'Issue'}</button>
       )}
+      {d.status === 'pending_approval' && (() => {
+        const pending = finJournalEntries.find(e => e.sourceId === d.id && e.status === 'pending_approval');
+        return <span className="flex gap-2 items-center">
+          <span className="text-[11px] text-amber-700 whitespace-nowrap">Awaiting approval{pending?.submittedBy ? ` · ${pending.submittedBy}` : ''}</span>
+          {canApprove && pending && <>
+            <button disabled={busy} onClick={() => void decideJournal(pending.id, true)} className="text-[11px] font-bold text-emerald-600 whitespace-nowrap">Approve</button>
+            <button disabled={busy} onClick={() => void decideJournal(pending.id, false)} className="text-[11px] font-bold text-red-500 whitespace-nowrap">Return</button>
+          </>}
+        </span>;
+      })()}
       {['issued', 'part_paid'].includes(d.status) && ['invoice', 'bill'].includes(d.kind) && (
         <button onClick={() => { const k = d.kind === 'invoice' ? 'receipt' : 'payment'; openForm(k); setF(v => ({ ...v, linkedDocId: d.id, contactId: d.contactId ?? '' })); setLines([{ accountId: acct(d.kind === 'invoice' ? '1200' : '2000')!, amount: String(openBal(d)), memo: `${KIND_LABEL[d.kind]} ${d.no}` }]); }} className="text-[11px] font-bold text-brand-600 whitespace-nowrap">{d.kind === 'invoice' ? 'Record receipt' : 'Record payment'}</button>
       )}
@@ -358,10 +450,11 @@ export default function FinanceLedger() {
       {d.status !== 'void' && !d.payload.convertedTo && <button onClick={() => void voidDoc(d)} className="text-[11px] text-red-500 font-semibold">Void</button>}
     </div>
     {viewId === d.id && (() => {
-      const ls = (d.payload.lines as { accountId: string; amount: string; memo?: string; qty?: string; rate?: string }[] | undefined) ?? [];
+      const ls = (d.payload.lines as { accountId: string; amount: string; memo?: string; qty?: string; quantity?:string; rate?: string }[] | undefined) ?? [];
       const contact = finContacts.find(c => c.id === d.contactId);
       const vat = Number(d.payload.vat ?? (d.kind === 'invoice' || d.kind === 'bill' ? r2(d.total - ls.reduce((s, l) => s + Number(l.amount || 0), 0)) : 0));
-      const subtotal = r2(d.total - vat);
+      const discount=Number(d.payload.discount??0),adjustment=Number(d.payload.adjustment??0),wht=Number(d.payload.wht??0);
+      const subtotal = r2(d.total - vat + discount - adjustment);
       const title = KIND_LABEL[d.kind] ?? d.kind;
       return (
         <div className="mt-2 mx-2 rounded-xl border border-slate-200 bg-white p-5 print-doc">
@@ -391,7 +484,7 @@ export default function FinanceLedger() {
               {contact.bankAccountNo && <p className="text-slate-500">Bank: {contact.bankName ?? ''} · {contact.bankAccountNo}{contact.bankCode ? ` · ${contact.bankCode}` : ''}</p>}
             </div>
           )}
-          <table className="w-full text-xs mb-4">
+          <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-xs mb-4">
             <thead><tr className="border-b border-slate-200 text-left text-[10px] uppercase text-slate-400 font-bold">
               <th className="py-1.5">Description</th><th className="py-1.5">Account</th><th className="py-1.5 text-right">Qty</th><th className="py-1.5 text-right">Rate</th><th className="py-1.5 text-right">Disc %</th><th className="py-1.5 text-right">Amount</th>
             </tr></thead>
@@ -400,22 +493,29 @@ export default function FinanceLedger() {
                 <tr key={i} className="border-b border-slate-50">
                   <td className="py-1.5 text-slate-700">{l.memo || '—'}</td>
                   <td className="py-1.5 text-slate-500">{accName(l.accountId)}</td>
-                  <td className="py-1.5 text-right tabular-nums">{l.qty ?? '—'}</td>
-                  <td className="py-1.5 text-right tabular-nums">{l.rate ? fmt(Number(l.rate)) : '—'}</td>
+                  <td className="py-1.5 text-right tabular-nums">{l.qty ?? l.quantity ?? '—'}</td>
+                  <td className="py-1.5 text-right tabular-nums">{l.rate ? (d.payload.migration ? String(l.rate) : fmt(Number(l.rate))) : '—'}</td>
                   <td className="py-1.5 text-right tabular-nums">{(l as { disc?: string }).disc ? `${(l as { disc?: string }).disc}%` : '—'}</td>
                   <td className="py-1.5 text-right tabular-nums font-semibold">{fmt(Number(l.amount || 0))}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <div className="flex justify-end">
             <div className="w-64 space-y-1 text-xs">
               <div className="flex justify-between text-slate-600"><span>Subtotal</span><span className="tabular-nums">{fmt(subtotal)}</span></div>
+              {discount>0&&<div className="flex justify-between text-slate-600"><span>Document discount</span><span>{fmt(-discount)}</span></div>}
               {vat > 0 && <div className="flex justify-between text-slate-600"><span>VAT</span><span className="tabular-nums">{fmt(vat)}</span></div>}
+              {adjustment!==0&&<div className="flex justify-between text-slate-600"><span>Adjustment</span><span>{fmt(adjustment)}</span></div>}
+              {wht>0&&['receipt','payment'].includes(d.kind)&&<><div className="flex justify-between text-slate-600"><span>WHT included in settlement</span><span>{fmt(wht)}</span></div><div className="flex justify-between text-slate-600"><span>Net cash</span><span>{fmt(d.total-wht)}</span></div></>}
               <div className="flex justify-between font-black text-slate-900 border-t border-slate-200 pt-1"><span>Total</span><span className="tabular-nums">{fmt(d.total)}</span></div>
               {d.paid > 0 && <div className="flex justify-between text-emerald-600"><span>Paid</span><span className="tabular-nums">{fmt(d.paid)}</span></div>}
+              {Number(d.payload.creditsApplied??0)>0&&<div className="flex justify-between text-slate-600"><span>Credits applied</span><span>{fmt(Number(d.payload.creditsApplied))}</span></div>}
+              {['invoice','bill'].includes(d.kind)&&<div className="flex justify-between font-bold"><span>Outstanding</span><span>{fmt(openBal(d))}</span></div>}
+              {d.payload.unapplied!==undefined&&['credit_note','vendor_credit'].includes(d.kind)&&<div className="flex justify-between text-slate-600"><span>Unapplied credit</span><span>{fmt(Number(d.payload.unapplied))}</span></div>}
             </div>
           </div>
+          {Array.isArray(d.payload.allocations)&&d.payload.allocations.length>0&&<div className="text-xs mt-3 space-y-1"><p className="font-bold">Linked invoice/bill applications</p>{(d.payload.allocations as {targetNo:string;amount:number;wht?:number;date?:string}[]).map((a,i)=><p key={i}>{a.targetNo} · {fmt(a.amount)}{a.wht?` (WHT ${fmt(a.wht)})`:''}{a.date?` · ${a.date}`:''}</p>)}</div>}
           {d.payload.memo ? <p className="text-[11px] text-slate-500 mt-3 border-t border-slate-100 pt-2">{String(d.payload.memo as string)}</p> : null}
           {d.payload.customerNotes ? (
             <div className="mt-3 border-t border-slate-100 pt-2"><p className="text-[10px] font-bold uppercase text-slate-400">Customer notes</p><p className="text-[11px] text-slate-600 whitespace-pre-line">{String(d.payload.customerNotes as string)}</p></div>
@@ -433,11 +533,11 @@ export default function FinanceLedger() {
       const e = finJournalEntries.find(x => x.sourceId === d.id);
       const ls = e ? finJournalLines.filter(l => l.entryId === e.id) : [];
       return (
-        <div className="mt-2 ml-28 mr-2 rounded-lg bg-slate-50 border border-slate-200 p-3">
+        <div className="mt-2 ml-0 md:ml-28 mr-2 rounded-lg bg-slate-50 border border-slate-200 p-3">
           <p className="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Ledger impact — {e?.no} ({e?.status})</p>
-          <table className="w-full text-xs"><tbody>
+          <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-xs"><tbody>
             {ls.map(l => <tr key={l.id}><td className="py-1">{accName(l.accountId)}</td><td className="text-slate-400">{l.memo ?? ''}{l.contactId ? ` · ${contactName(l.contactId)}` : ''}</td><td className="text-right tabular-nums">{l.debit ? `DR ${fmt(l.debit)}` : ''}</td><td className="text-right tabular-nums">{l.credit ? `CR ${fmt(l.credit)}` : ''}</td></tr>)}
-          </tbody></table>
+          </tbody></table></div>
         </div>
       );
     })()}
@@ -452,10 +552,8 @@ export default function FinanceLedger() {
   );
 
   const accountPicker = (value: string, onChange: (v: string) => void, types?: string[]) => (
-    <select className="select" value={value} onChange={e => onChange(e.target.value)}>
-      <option value="">Choose account…</option>
-      {finAccounts.filter(a => !types || types.includes(a.type)).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}
-    </select>
+    <AccountSelect value={value} onChange={onChange}
+      options={accountRows.filter(({ account }) => !types || types.includes(account.type)).map(({ account: a, depth }) => ({ id: a.id, label: `${'— '.repeat(depth)}${a.code} · ${a.name}` }))} />
   );
 
   const navigate = useNavigate();
@@ -465,7 +563,7 @@ export default function FinanceLedger() {
       <h3 className="text-xl font-black text-slate-900">{title}</h3>
       <p className="text-sm text-slate-500 mt-2 max-w-md mx-auto">{blurb}</p>
       <button onClick={onCta} className="btn-primary mt-5"><Plus size={13} />{cta}</button>
-      <button onClick={() => navigate('/finance/ledger/import')} className="block mx-auto mt-3 text-xs font-bold text-brand-600 hover:underline">Import via CSV →</button>
+      <button onClick={() => navigate('/finance/ledger/import')} className="block mx-auto mt-3 text-xs font-bold text-brand-600 hover:underline">Import from Excel / CSV →</button>
       <p className="text-[10px] font-bold uppercase text-slate-400 mt-8 mb-2">Lifecycle</p>
       <div className="flex items-center justify-center gap-2 flex-wrap">{steps.map((s, i) => (
         <span key={i} className="flex items-center gap-2"><span className="px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-500">{s}</span>{i < steps.length - 1 && <span className="text-slate-300 text-xs">→</span>}</span>
@@ -483,6 +581,9 @@ export default function FinanceLedger() {
     expenses: { title: 'Time to manage your expenses!', blurb: 'Record operating costs as they happen — petty cash, fuel, subscriptions — straight to the right expense account.', cta: 'Record expense', kind: 'expense', steps: ['Expense incurred', 'Record expense', 'Billable → invoice / Non-billable → absorbed'] },
     vcredits: { title: 'Record vendor credits.', blurb: 'Reduce what you owe a vendor — returned goods, overbilling corrections. Posts the reversal and can apply to an open bill.', cta: 'New vendor credit', kind: 'vendor_credit', steps: ['Vendor issues credit', 'Apply to bill', 'AP reduced', 'Ledger updated'] },
   };
+
+  if(tab==='journals'&&pSub==='recurring')return <RecurringJournals/>;
+  if(tab==='import'&&pSub==='documents')return <DocumentMigration/>;
 
   return (
     <div className="space-y-5">
@@ -555,29 +656,39 @@ export default function FinanceLedger() {
       {/* ---------- CONTACTS ---------- */}
       {tab === 'contacts' && (
         <div className="card p-5 space-y-4">
-          <div className="flex items-center justify-between"><h2 className="font-black text-slate-900">Contacts</h2></div>
-          <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget.elements as unknown as Record<string, HTMLInputElement>; setBusy(true); try { await createFinContact({ name: el.cName.value, type: el.cType.value as 'customer' | 'vendor' | 'both', email: el.cEmail.value, phone: el.cPhone.value, address: el.cAddr.value, bankName: el.cBank.value || undefined, bankAccountNo: el.cBankNo.value || undefined, bankCode: el.cBankCode.value || undefined }); e.currentTarget.reset(); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} className="grid grid-cols-2 md:grid-cols-4 gap-2 p-3 bg-slate-50 rounded-xl">
-            <input name="cName" className="input" placeholder="Name" required />
-            <select name="cType" className="select"><option value="customer">Customer</option><option value="vendor">Vendor</option><option value="both">Both</option></select>
+          <div className="flex items-center justify-between"><h2 className="font-black text-slate-900">Customers</h2><div className="flex gap-2"><button onClick={() => downloadFinanceWorkbook('customers-template', ['Contact Name', 'Type', 'Email', 'Phone', 'Bank Name', 'Account Number', 'Bank Code', 'Address'], finContacts.filter(c => c.type !== 'vendor').map(c => [c.name, c.type, c.email, c.phone, c.bankName, c.bankAccountNo, c.bankCode, c.address]))} className="btn-secondary text-xs"><Download size={12} />Download template</button><button onClick={() => navigate('/finance/ledger/import/contacts')} className="btn-secondary text-xs"><Upload size={12} />Import customers</button></div></div>
+          <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget.elements as unknown as Record<string, HTMLInputElement>; setBusy(true); try { await createFinContact({ name: el.cName.value, type: 'customer', email: el.cEmail.value, phone: el.cPhone.value, address: el.cAddr.value }); e.currentTarget.reset(); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 p-3 bg-slate-50 rounded-xl">
+            <input name="cName" className="input" placeholder="Customer name" required />
             <input name="cEmail" className="input" type="email" placeholder="Email" />
             <input name="cPhone" className="input" placeholder="Phone" />
-            <input name="cAddr" className="input col-span-2" placeholder="Billing address" />
-            <input name="cBank" className="input" placeholder="Bank name" />
-            <input name="cBankNo" className="input" placeholder="Account number" />
-            <input name="cBankCode" className="input" placeholder="Sort / bank code" />
-            <button className="btn-primary" disabled={busy}><Plus size={13} />Add</button>
+            <input name="cAddr" className="input" placeholder="Billing address" />
+            <button className="btn-primary" disabled={busy}><Plus size={13} />Add customer</button>
           </form>
           <div className="divide-y divide-slate-100">
-            {finContacts.map(c => (
+            {finContacts.filter(c => c.type !== 'vendor').map(c => (
               <div key={c.id} className="py-2.5 flex items-center gap-3 text-sm">
-                <div className="flex-1">
-                  <p className="font-bold text-slate-800">{c.name} <span className="badge bg-slate-100 text-slate-600 ml-1">{c.type}</span></p>
-                  <p className="text-xs text-slate-400">{[c.email, c.phone].filter(Boolean).join(' · ')}</p>
-                  {c.bankAccountNo && <p className="text-xs text-slate-500 mt-0.5">🏦 {c.bankName ?? ''} · {c.bankAccountNo}{c.bankCode ? ` · ${c.bankCode}` : ''}</p>}
-                </div>
+                {editContact?.id === c.id ? (
+                  <div className="flex-1 grid grid-cols-2 md:grid-cols-5 gap-2 items-center">
+                    <input className="input" value={editContact.name} onChange={e => setEditContact({ ...editContact, name: e.target.value })} placeholder="Customer name" />
+                    <input className="input" type="email" value={editContact.email} onChange={e => setEditContact({ ...editContact, email: e.target.value })} placeholder="Email" />
+                    <input className="input" value={editContact.phone} onChange={e => setEditContact({ ...editContact, phone: e.target.value })} placeholder="Phone" />
+                    <input className="input" value={editContact.address} onChange={e => setEditContact({ ...editContact, address: e.target.value })} placeholder="Billing address" />
+                    <div className="flex gap-2"><button className="btn-primary text-xs" disabled={busy} onClick={async () => { setBusy(true); try { await updateFinContact(c.id, { name: editContact.name, email: editContact.email, phone: editContact.phone, address: editContact.address }); setEditContact(null); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }}>Save</button><button className="btn-secondary text-xs" onClick={() => setEditContact(null)}>Cancel</button></div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex-1">
+                      <p className="font-bold text-slate-800">{c.name}{c.type === 'both' && <span className="badge bg-slate-100 text-slate-600 ml-1">also a vendor</span>}</p>
+                      <p className="text-xs text-slate-400">{[c.email, c.phone].filter(Boolean).join(' · ')}</p>
+                      {c.bankAccountNo && <p className="text-xs text-slate-500 mt-0.5">🏦 {c.bankName ?? ''} · {c.bankAccountNo}{c.bankCode ? ` · ${c.bankCode}` : ''}</p>}
+                    </div>
+                    <button className="text-slate-400 hover:text-brand-600" title="Edit customer" onClick={() => setEditContact({ id: c.id, name: c.name, email: c.email ?? '', phone: c.phone ?? '', address: c.address ?? '' })}><Pencil size={14} /></button>
+                    <button className="text-slate-400 hover:text-red-600" title="Delete customer" disabled={busy} onClick={async () => { if (!window.confirm(`Delete ${c.name}? Customers with invoices or receipts can't be removed.`)) return; setBusy(true); try { await deleteFinContact(c.id); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }}><Trash2 size={14} /></button>
+                  </>
+                )}
               </div>
             ))}
-            {finContacts.length === 0 && <p className="text-sm text-slate-400 py-4">No contacts yet.</p>}
+            {finContacts.filter(c => c.type !== 'vendor').length === 0 && <p className="text-sm text-slate-400 py-4">No customers yet.</p>}
           </div>
         </div>
       )}
@@ -585,8 +696,8 @@ export default function FinanceLedger() {
       {/* ---------- ITEMS ---------- */}
       {tab === 'items' && (
         <div className="card p-5 space-y-4">
-          <h2 className="font-black text-slate-900">Items & services</h2>
-          <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget.elements as unknown as Record<string, HTMLInputElement>; setBusy(true); try { await upsertFinItem({ name: el.iName.value, description: el.iDesc.value, price: Number(el.iPrice.value) || 0, accountId: itemAcc || undefined, stock: el.iStock.value === '' ? undefined : Number(el.iStock.value) }); e.currentTarget.reset(); setItemAcc(''); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} className="grid grid-cols-2 md:grid-cols-5 gap-2 p-3 bg-slate-50 rounded-xl">
+          <div className="flex items-center justify-between"><h2 className="font-black text-slate-900">Items &amp; services</h2><button onClick={() => navigate('/finance/ledger/import/items')} className="btn-secondary text-xs"><Upload size={12} />Import items</button></div>
+          <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget.elements as unknown as Record<string, HTMLInputElement>; setBusy(true); try { await upsertFinItem({ name: el.iName.value, description: el.iDesc.value, price: Number(el.iPrice.value) || 0, accountId: itemAcc || undefined, stock: el.iStock.value === '' ? undefined : Number(el.iStock.value) }); e.currentTarget.reset(); setItemAcc(''); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 p-3 bg-slate-50 rounded-xl">
             <input name="iName" className="input" placeholder="Item / service" required />
             <input name="iDesc" className="input" placeholder="Description" />
             <input name="iPrice" className="input" type="number" min={0} step="0.01" placeholder="Default price (₦)" />
@@ -612,10 +723,10 @@ export default function FinanceLedger() {
       {/* ---------- PROJECTS + TIMESHEETS ---------- */}
       {tab === 'projects' && (
         <div className="space-y-4">
-          <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget.elements as unknown as Record<string, HTMLInputElement>; setBusy(true); try { await createFinDocument({ kind: 'project', no: `PRJ-${String(finDocuments.filter(d => d.kind === 'project').length + 1).padStart(3, '0')}`, date: today(), status: 'issued', total: 0, paid: 0, createdBy: me, payload: { name: el.pName.value, rate: Number(el.pRate.value) || 0, contactId: el.pContact.value || undefined } }); e.currentTarget.reset(); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} className="grid grid-cols-2 md:grid-cols-4 gap-2 card p-4">
+          <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget.elements as unknown as Record<string, HTMLInputElement>; setBusy(true); try { await createFinDocument({ kind: 'project', no: `PRJ-${String(finDocuments.filter(d => d.kind === 'project').length + 1).padStart(3, '0')}`, date: today(), status: 'issued', total: 0, paid: 0, createdBy: me, payload: { name: el.pName.value, rate: Number(el.pRate.value) || 0, contactId: el.pContact.value || undefined } }); e.currentTarget.reset(); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 card p-4">
             <input name="pName" className="input" placeholder="Project name" required />
             <input name="pRate" className="input" type="number" min={0} step="0.01" placeholder="Hourly rate (₦)" required />
-            <select name="pContact" className="select"><option value="">Client (optional)</option>{finContacts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+            <SearchableSelect name="pContact" className="select"><option value="">Client (optional)</option>{finContacts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SearchableSelect>
             <button className="btn-primary" disabled={busy}><Plus size={13} />New project</button>
           </form>
 
@@ -675,20 +786,24 @@ export default function FinanceLedger() {
             {tab === 'purchases' && (!pSub || pSub === 'payments') && <button onClick={() => openForm('payment')} className="btn-secondary"><Plus size={13} />Record payment</button>}
             {tab === 'purchases' && (!pSub || pSub === 'expenses') && <button onClick={() => openForm('expense')} className="btn-secondary"><Plus size={13} />New expense</button>}
             {tab === 'banking' && <button onClick={() => openForm('bank')} className="btn-primary"><Plus size={13} />New bank transaction</button>}
-            {tab === 'journals' && <><button onClick={() => openForm('journal')} className="btn-primary"><Plus size={13} />New manual journal</button><button onClick={() => { openForm('journal'); setF(v => ({ ...v, fx: '1' })); }} className="btn-secondary"><Plus size={13} />New FX adjustment</button><button onClick={() => { openForm('depreciation'); setLines([{ accountId: '', amount: '0', memo: '' }]); }} className="btn-secondary"><Plus size={13} />Post depreciation</button></>}
+            {tab === 'journals' && <><button onClick={() => openForm('journal')} className="btn-primary"><Plus size={13} />New manual journal</button><button onClick={() => { openForm('journal'); setF(v => ({ ...v, fx: '1' })); }} className="btn-secondary"><Plus size={13} />New FX adjustment</button><button onClick={() => { openForm('depreciation'); setLines([{ accountId: '', amount: '0', memo: '' }]); }} className="btn-secondary"><Plus size={13} />Post depreciation</button><button onClick={() => navigate('/finance/ledger/import/journals')} className="btn-secondary"><Upload size={13} />Import journals</button></>}
           </div>
 
           {form && (
-            <div className="card p-5 space-y-3 border-2 border-brand-200">
+            <div className="card p-5 space-y-3 border-2 border-brand-200" ref={docFormRef}>
               <div className="flex items-center justify-between"><h3 className="font-black text-slate-900">{form.kind === 'journal' ? (f.fx ? 'FX currency adjustment' : 'Manual journal') : editDocId ? `Edit ${KIND_LABEL[form.kind]?.toLowerCase()}` : `New ${KIND_LABEL[form.kind]?.toLowerCase()}`}</h3><button onClick={() => { setEditDocId(null); setForm(null); }} className="text-xs text-slate-400">Cancel</button></div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <div><label className="label">Number</label><input className="input" value={f.no ?? ''} placeholder={nextNo(form.kind.slice(0, 3).toUpperCase(), form.kind)} onChange={e => setF(v => ({ ...v, no: e.target.value }))} /></div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
+                {form.kind === 'journal' ? (
+                  <div><label className="label">Number — auto-generated</label><input className="input bg-slate-50 text-slate-500" readOnly value={nextNo(f.fx ? 'FX' : 'MJ', 'journal')} /></div>
+                ) : (
+                  <div><label className="label">Number</label><input className="input" value={f.no ?? ''} placeholder={nextNo(form.kind.slice(0, 3).toUpperCase(), form.kind)} onChange={e => setF(v => ({ ...v, no: e.target.value }))} /></div>
+                )}
                 <div><label className="label">Date</label><input className="input" type="date" value={f.date ?? today()} onChange={e => setF(v => ({ ...v, date: e.target.value }))} /></div>
                 {['invoice', 'sales_order', 'bill'].includes(form.kind) && (
                   <div><label className="label">{form.kind === 'sales_order' ? 'Expected delivery' : 'Due date'}</label><input className="input" type="date" value={f.dueDate ?? ''} onChange={e => setF(v => ({ ...v, dueDate: e.target.value }))} /></div>
                 )}
                 {['invoice', 'bill'].includes(form.kind) && (
-                  <div><label className="label">Payment terms</label><select className="select" value={f.terms ?? ''} onChange={e => { const days = Number(e.target.value); setF(v => ({ ...v, terms: e.target.value, dueDate: addDays(v.date || today(), days) })); }}><option value="">Custom due date…</option>{PAYMENT_TERMS.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</select></div>
+                  <div><label className="label">Payment terms</label><SearchableSelect className="select" value={f.terms ?? ''} onChange={e => { const days = Number(e.target.value); setF(v => ({ ...v, terms: e.target.value, dueDate: addDays(v.date || today(), days) })); }}><option value="">Custom due date…</option>{PAYMENT_TERMS.map(([d, l]) => <option key={d} value={d}>{l}</option>)}</SearchableSelect></div>
                 )}
                 {form.kind === 'quote' && (
                   <>
@@ -697,73 +812,78 @@ export default function FinanceLedger() {
                   </>
                 )}
                 {['invoice', 'bill'].includes(form.kind) && (
-                  <div><label className="label">Order number</label><input className="input" value={f.orderNo ?? ''} onChange={e => setF(v => ({ ...v, orderNo: e.target.value }))} /></div>
+                  <div><label className="label">{form.kind === 'bill' ? 'PO number' : 'Order number'}{form.kind === 'bill' && !f.refNo?.trim() ? ' *' : ''}</label><input className="input" placeholder={form.kind === 'bill' ? 'Purchase order this bill came from' : ''} value={f.orderNo ?? ''} onChange={e => setF(v => ({ ...v, orderNo: e.target.value }))} /></div>
                 )}
                 {['invoice', 'receipt', 'bill', 'payment', 'quote', 'sales_order', 'expense', 'credit_note', 'vendor_credit'].includes(form.kind) && (
-                  <div><label className="label">{['bill', 'payment', 'expense', 'vendor_credit'].includes(form.kind) ? 'Vendor' : 'Customer'}</label><select className="select" value={f.contactId ?? ''} onChange={e => setF(v => ({ ...v, contactId: e.target.value }))}><option value="">—</option>{finContacts.filter(c => ['bill', 'payment', 'expense', 'vendor_credit'].includes(form.kind) ? c.type !== 'customer' : c.type !== 'vendor').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+                  <div><label className="label">{['bill', 'payment', 'expense', 'vendor_credit'].includes(form.kind) ? 'Vendor' : 'Customer'}{form.kind === 'bill' ? ' *' : ''}</label><SearchableSelect className="select" value={f.contactId ?? ''} onChange={e => setF(v => ({ ...v, contactId: e.target.value }))}><option value="">—</option>{finContacts.filter(c => ['bill', 'payment', 'expense', 'vendor_credit'].includes(form.kind) ? c.type !== 'customer' : c.type !== 'vendor').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SearchableSelect></div>
                 )}
                 {['credit_note'].includes(form.kind) && (
-                  <div><label className="label">Apply to invoice (opt.)</label><select className="select" value={f.linkedDocId ?? ''} onChange={e => setF(v => ({ ...v, linkedDocId: e.target.value }))}><option value="">Standalone credit</option>{finDocuments.filter(d => d.kind === 'invoice' && ['issued', 'part_paid', 'paid'].includes(d.status)).map(d => <option key={d.id} value={d.id}>{d.no} — {contactName(d.contactId)} ({fmt(openBal(d))} open)</option>)}</select></div>
+                  <div><label className="label">Apply to invoice (opt.)</label><SearchableSelect className="select" value={f.linkedDocId ?? ''} onChange={e => setF(v => ({ ...v, linkedDocId: e.target.value }))}><option value="">Standalone credit</option>{finDocuments.filter(d => d.kind === 'invoice' && ['issued', 'part_paid', 'paid'].includes(d.status)).map(d => <option key={d.id} value={d.id}>{d.no} — {contactName(d.contactId)} ({fmt(openBal(d))} open)</option>)}</SearchableSelect></div>
                 )}
                 {['vendor_credit'].includes(form.kind) && (
-                  <div><label className="label">Apply to bill (opt.)</label><select className="select" value={f.linkedDocId ?? ''} onChange={e => setF(v => ({ ...v, linkedDocId: e.target.value }))}><option value="">Standalone credit</option>{finDocuments.filter(d => d.kind === 'bill' && ['issued', 'part_paid', 'paid'].includes(d.status)).map(d => <option key={d.id} value={d.id}>{d.no} — {contactName(d.contactId)} ({fmt(openBal(d))} open)</option>)}</select></div>
+                  <div><label className="label">Apply to bill (opt.)</label><SearchableSelect className="select" value={f.linkedDocId ?? ''} onChange={e => setF(v => ({ ...v, linkedDocId: e.target.value }))}><option value="">Standalone credit</option>{finDocuments.filter(d => d.kind === 'bill' && ['issued', 'part_paid', 'paid'].includes(d.status)).map(d => <option key={d.id} value={d.id}>{d.no} — {contactName(d.contactId)} ({fmt(openBal(d))} open)</option>)}</SearchableSelect></div>
                 )}
                 {form.kind === 'expense' && (
-                  <div><label className="label">Customer — billable (opt.)</label><select className="select" value={f.billableContactId ?? ''} onChange={e => setF(v => ({ ...v, billableContactId: e.target.value }))}><option value="">Not billable</option>{finContacts.filter(c => c.type !== 'vendor').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+                  <div><label className="label">Customer — billable (opt.)</label><SearchableSelect className="select" value={f.billableContactId ?? ''} onChange={e => setF(v => ({ ...v, billableContactId: e.target.value }))}><option value="">Not billable</option>{finContacts.filter(c => c.type !== 'vendor').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SearchableSelect></div>
                 )}
                 {['invoice', 'receipt', 'bill', 'payment', 'quote', 'sales_order', 'expense', 'credit_note', 'vendor_credit', 'journal'].includes(form.kind) && (
-                  <div><label className="label">Facility</label><select className="select" value={f.siteId ?? ''} onChange={e => setF(v => ({ ...v, siteId: e.target.value }))}><option value="">—</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+                  <div><label className="label">Facility</label><SearchableSelect className="select" value={f.siteId ?? ''} onChange={e => setF(v => ({ ...v, siteId: e.target.value }))}><option value="">Propel / Company (admin)</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</SearchableSelect></div>
                 )}
                 {['invoice', 'quote', 'sales_order'].includes(form.kind) && finDocuments.some(d => d.kind === 'project') && (
-                  <div><label className="label">Project (opt.)</label><select className="select" value={f.projectId ?? ''} onChange={e => setF(v => ({ ...v, projectId: e.target.value }))}><option value="">—</option>{finDocuments.filter(d => d.kind === 'project').map(d => <option key={d.id} value={d.id}>{String(d.payload.name ?? d.no)}</option>)}</select></div>
+                  <div><label className="label">Project (opt.)</label><SearchableSelect className="select" value={f.projectId ?? ''} onChange={e => setF(v => ({ ...v, projectId: e.target.value }))}><option value="">—</option>{finDocuments.filter(d => d.kind === 'project').map(d => <option key={d.id} value={d.id}>{String(d.payload.name ?? d.no)}</option>)}</SearchableSelect></div>
                 )}
                 {['invoice', 'quote', 'sales_order'].includes(form.kind) && (
                   <div><label className="label">Salesperson (opt.)</label><input className="input" value={f.salesperson ?? ''} onChange={e => setF(v => ({ ...v, salesperson: e.target.value }))} /></div>
                 )}
                 {['invoice', 'quote', 'sales_order', 'bill', 'credit_note', 'vendor_credit'].includes(form.kind) && (
-                  <div className="col-span-2"><label className="label">Subject</label><input className="input" placeholder="What this document is for" value={f.subject ?? ''} onChange={e => setF(v => ({ ...v, subject: e.target.value }))} /></div>
+                  <div className="sm:col-span-2"><label className="label">Subject{form.kind === 'bill' ? ' *' : ''}</label><input className="input" placeholder="What this document is for" value={f.subject ?? ''} onChange={e => setF(v => ({ ...v, subject: e.target.value }))} /></div>
                 )}
                 {['receipt', 'payment', 'expense', 'bank', 'bill'].includes(form.kind) && (
-                  <div><label className="label">Reference #</label><input className="input" placeholder="Receipt / cheque / transfer ref" value={f.refNo ?? ''} onChange={e => setF(v => ({ ...v, refNo: e.target.value }))} /></div>
+                  <div><label className="label">{form.kind === 'bill' ? 'Invoice / reference # *' : 'Reference #'}</label><input className="input" placeholder={form.kind === 'bill' ? "Vendor's invoice number (or use the PO number)" : 'Receipt / cheque / transfer ref'} value={f.refNo ?? ''} onChange={e => setF(v => ({ ...v, refNo: e.target.value }))} /></div>
                 )}
                 {['invoice', 'credit_note'].includes(form.kind) && (
-                  <div><label className="label">Accounts receivable</label><select className="select" value={f.arAccountId ?? acct('1200') ?? ''} onChange={e => setF(v => ({ ...v, arAccountId: e.target.value }))}>{finAccounts.filter(a => a.type === 'Accounts Receivable').map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></div>
+                  <div><label className="label">Accounts receivable</label><SearchableSelect className="select" value={f.arAccountId ?? acct('1200') ?? ''} onChange={e => setF(v => ({ ...v, arAccountId: e.target.value }))}>{finAccounts.filter(a => a.type === 'Accounts Receivable').map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</SearchableSelect></div>
                 )}
                 {['bill', 'vendor_credit'].includes(form.kind) && (
-                  <div><label className="label">Accounts payable</label><select className="select" value={f.apAccountId ?? acct('2000') ?? ''} onChange={e => setF(v => ({ ...v, apAccountId: e.target.value }))}>{finAccounts.filter(a => a.type === 'Accounts Payable').map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></div>
+                  <div><label className="label">Accounts payable</label><SearchableSelect className="select" value={f.apAccountId ?? acct('2000') ?? ''} onChange={e => setF(v => ({ ...v, apAccountId: e.target.value }))}>{finAccounts.filter(a => a.type === 'Accounts Payable').map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</SearchableSelect></div>
                 )}
                 {['receipt', 'payment', 'bank'].includes(form.kind) && (
                   <>
-                    <div><label className="label">Bank / cash account</label><select className="select" value={f.bankAccountId ?? ''} onChange={e => setF(v => ({ ...v, bankAccountId: e.target.value }))}>{finAccounts.filter(a => ['Cash', 'Bank'].includes(a.type)).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></div>
-                    <div><label className="label">Payment method</label><select className="select" value={f.method ?? 'bank_transfer'} onChange={e => setF(v => ({ ...v, method: e.target.value }))}><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="pos">POS</option><option value="cheque">Cheque</option><option value="online">Online payment</option></select></div>
+                    <div><label className="label">Bank / cash account</label><SearchableSelect className="select" value={f.bankAccountId ?? ''} onChange={e => setF(v => ({ ...v, bankAccountId: e.target.value }))}>{finAccounts.filter(a => ['Cash', 'Bank'].includes(a.type)).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</SearchableSelect></div>
+                    <div><label className="label">Payment method</label><SearchableSelect className="select" value={f.method ?? 'bank_transfer'} onChange={e => setF(v => ({ ...v, method: e.target.value }))}><option value="bank_transfer">Bank transfer</option><option value="cash">Cash</option><option value="pos">POS</option><option value="cheque">Cheque</option><option value="online">Online payment</option></SearchableSelect></div>
                   </>
                 )}
                 {form.kind === 'expense' && (
-                  <div><label className="label">Paid from</label><select className="select" value={f.cashAccountId ?? 'acc_1000'} onChange={e => setF(v => ({ ...v, cashAccountId: e.target.value }))}>{finAccounts.filter(a => ['Cash', 'Bank'].includes(a.type)).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></div>
+                  <div><label className="label">Paid from</label><SearchableSelect className="select" value={f.cashAccountId ?? 'acc_1000'} onChange={e => setF(v => ({ ...v, cashAccountId: e.target.value }))}>{finAccounts.filter(a => ['Cash', 'Bank'].includes(a.type)).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</SearchableSelect></div>
                 )}
                 {['invoice', 'bill', 'expense', 'quote', 'sales_order', 'credit_note', 'vendor_credit'].includes(form.kind) && <div><label className="label">VAT (₦)</label><input className="input" type="number" min={0} value={f.vat ?? ''} onChange={e => setF(v => ({ ...v, vat: e.target.value }))} /></div>}
                 {form.kind === 'depreciation' && <div><label className="label">Monthly depreciation (₦)</label><input className="input" type="number" min={0} value={f.amount ?? ''} onChange={e => setF(v => ({ ...v, amount: e.target.value }))} /></div>}
                 {form.kind === 'receipt' && <div><label className="label">WHT deducted by customer (₦)</label><input className="input" type="number" min={0} value={f.wht ?? ''} onChange={e => setF(v => ({ ...v, wht: e.target.value }))} /></div>}
                 {form.kind === 'payment' && <div><label className="label">WHT withheld from vendor (₦)</label><input className="input" type="number" min={0} value={f.wht ?? ''} onChange={e => setF(v => ({ ...v, wht: e.target.value }))} /></div>}
+                {['receipt','payment'].includes(form.kind)&&Number(f.wht||0)>0&&<div><label className="label">WHT posting account</label>{accountPicker(f.whtAccountId||acct(form.kind==='receipt'?'1320':'2110')||'',v=>setF(f=>({...f,whtAccountId:v})),[form.kind==='receipt'?'Other Current Asset':'Other Current Liability'])}</div>}
+                {['receipt','payment'].includes(form.kind) && (
+                  <label className="flex items-center gap-2 text-xs text-slate-600 self-end pb-2"><input type="checkbox" checked={f.emailNotify === 'yes'} onChange={e => setF(v => ({ ...v, emailNotify: e.target.checked ? 'yes' : '' }))} />Email {form.kind === 'payment' ? 'payment notification to the vendor' : 'receipt notification to the customer'} (uses the email on their contact record)</label>
+                )}
                 {form.kind === 'bank' && (
                   <>
-                    <div><label className="label">Direction</label><select className="select" value={f.direction ?? 'in'} onChange={e => setF(v => ({ ...v, direction: e.target.value }))}><option value="in">Money in</option><option value="out">Money out</option></select></div>
+                    <div><label className="label">Direction</label><SearchableSelect className="select" value={f.direction ?? 'in'} onChange={e => setF(v => ({ ...v, direction: e.target.value }))}><option value="in">Money in</option><option value="out">Money out</option></SearchableSelect></div>
                     <div><label className="label">Amount (₦)</label><input className="input" type="number" min={0} value={f.amount ?? ''} onChange={e => setF(v => ({ ...v, amount: e.target.value }))} /></div>
                   </>
                 )}
                 {['receipt', 'payment', 'expense', 'bank', 'credit_note', 'vendor_credit'].includes(form.kind) && (
-                  <div className="col-span-2"><label className="label">Notes</label><input className="input" value={f.memo ?? ''} onChange={e => setF(v => ({ ...v, memo: e.target.value }))} /></div>
+                  <div className="sm:col-span-2"><label className="label">Notes</label><input className="input" value={f.memo ?? ''} onChange={e => setF(v => ({ ...v, memo: e.target.value }))} /></div>
                 )}
                 {form.kind === 'journal' && (
                   <>
                     <div><label className="label">Reference #</label><input className="input" value={f.refNo ?? ''} onChange={e => setF(v => ({ ...v, refNo: e.target.value }))} /></div>
                     <div><label className="label">Reverse on (opt.)</label><input className="input" type="date" value={f.reverseDate ?? ''} onChange={e => setF(v => ({ ...v, reverseDate: e.target.value }))} />
-                      {f.reverseDate && <p className="text-[10px] text-slate-400 mt-0.5">A mirrored reversal entry publishes on {f.reverseDate}.</p>}</div>
-                    <div className="col-span-2"><label className="label">Notes</label><input className="input" value={f.memo ?? ''} onChange={e => setF(v => ({ ...v, memo: e.target.value }))} /></div>
+                      {f.reverseDate && <label className="flex items-center gap-2 text-xs mt-2"><input type="checkbox" checked={f.deferReversal !== 'false'} onChange={e => setF(v => ({ ...v, deferReversal: String(e.target.checked) }))} />Publish reverse journal only on the reverse journal date</label>}</div>
+                    <div className="sm:col-span-2"><label className="label">Notes</label><input className="input" value={f.memo ?? ''} onChange={e => setF(v => ({ ...v, memo: e.target.value }))} /></div>
                   </>
                 )}
               </div>
 
+              {form.kind === 'journal' && <div className="space-y-2"><label className="label">Receipts / supporting evidence (PDF or images, up to 10 MB each)<input className="input" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy} onChange={async e => { const file = e.target.files?.[0]; if (!file) return; setBusy(true); try { const evidence = await uploadJournalEvidence(file); setJournalEvidence(v => [...v, evidence]); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} /></label>{journalEvidence.map(a => <div key={a.path} className="flex gap-3 text-xs"><button onClick={() => void openJournalEvidence(a.path).catch(reportSaveError)}>{a.name}</button><button onClick={() => setJournalEvidence(v => v.filter(x => x.path !== a.path))}>Remove from draft</button></div>)}</div>}
               {/* lines */}
               <div className="space-y-2">
                 {form.kind === 'journal' ? (
@@ -773,7 +893,7 @@ export default function FinanceLedger() {
                       <div key={i} className="grid grid-cols-12 gap-2 items-center">
                         <div className="col-span-12 md:col-span-3">{accountPicker(l.accountId, v => setLines(ls => ls.map((x, j) => j === i ? { ...x, accountId: v } : x)))}</div>
                         <input className="input col-span-12 md:col-span-3" placeholder="Description" value={l.memo} onChange={e => setLines(ls => ls.map((x, j) => j === i ? { ...x, memo: e.target.value } : x))} />
-                        <select className="select col-span-6 md:col-span-2" value={l.contactId ?? ''} onChange={e => setLines(ls => ls.map((x, j) => j === i ? { ...x, contactId: e.target.value || undefined } : x))}><option value="">—</option>{finContacts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                        <SearchableSelect className="select col-span-6 md:col-span-2" value={l.contactId ?? ''} onChange={e => setLines(ls => ls.map((x, j) => j === i ? { ...x, contactId: e.target.value || undefined } : x))}><option value="">—</option>{finContacts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</SearchableSelect>
                         <input className="input col-span-3 md:col-span-2" placeholder="Debit (₦)" type="number" min={0} value={l.dr ?? ''} onChange={e => setLines(ls => ls.map((x, j) => j === i ? { ...x, dr: e.target.value } : x))} />
                         <div className="col-span-3 md:col-span-2 flex gap-2"><input className="input" placeholder="Credit (₦)" type="number" min={0} value={l.cr ?? ''} onChange={e => setLines(ls => ls.map((x, j) => j === i ? { ...x, cr: e.target.value } : x))} />{lines.length > 1 && <button type="button" onClick={() => setLines(ls => ls.filter((_, j) => j !== i))} className="text-red-400"><Trash2 size={14} /></button>}</div>
                       </div>
@@ -807,10 +927,10 @@ export default function FinanceLedger() {
                       <div key={i} className="grid grid-cols-12 gap-2 items-center">
                         <div className="col-span-12 md:col-span-4 space-y-1">
                           {['invoice', 'quote', 'sales_order', 'credit_note'].includes(form.kind) && finItems.length > 0 && (
-                            <select className="select text-xs" value={(l as { itemId?: string }).itemId ?? ''} onChange={e => {
+                            <SearchableSelect className="select text-xs" value={(l as { itemId?: string }).itemId ?? ''} onChange={e => {
                               const it = finItems.find(i => i.id === e.target.value);
                               setLines(ls => ls.map((x, j) => j === i ? { ...x, itemId: e.target.value, accountId: it?.accountId ?? x.accountId, rate: it ? String(it.price) : x.rate, amount: it ? String(it.price) : x.amount, memo: it?.name ?? x.memo } : x));
-                            }}><option value="">From item…</option>{finItems.map(it => <option key={it.id} value={it.id}>{it.name}{it.stock != null ? ` (${it.stock})` : ''}</option>)}</select>
+                            }}><option value="">From item…</option>{finItems.map(it => <option key={it.id} value={it.id}>{it.name}{it.stock != null ? ` (${it.stock})` : ''}</option>)}</SearchableSelect>
                           )}
                           {accountPicker(l.accountId, v => setLines(ls => ls.map((x, j) => j === i ? { ...x, accountId: v } : x)), ['invoice', 'quote', 'sales_order', 'credit_note'].includes(form.kind) ? ['Income', 'Other Income'] : form.kind === 'depreciation' ? ['Fixed Asset'] : form.kind === 'receipt' ? ['Accounts Receivable', 'Income', 'Other Current Liability'] : ['Expense', 'Cost of Goods Sold', 'Fixed Asset', 'Other Current Asset', 'Accounts Payable', 'Other Current Liability'])}
                         </div>
@@ -848,7 +968,7 @@ export default function FinanceLedger() {
                 {form.kind === 'journal' && (
                   <button onClick={() => {
                     setBusy(true);
-                    postJournal({ no: f.no || nextNo(f.fx ? 'FX' : 'MJ', 'journal'), source: f.fx ? 'fx' : 'journal', date: f.date || today(), ref: f.refNo, notes: f.memo, status: 'draft', createdBy: me, siteId: f.siteId || undefined },
+                    saveManualJournal({ no: f.no || nextNo(f.fx ? 'FX' : 'MJ', 'journal'), source: f.fx ? 'fx' : 'journal', date: f.date || today(), ref: f.refNo, notes: f.memo, status: 'draft', siteId: f.siteId || undefined, reverseDate: f.reverseDate, deferReversal: f.deferReversal !== 'false', attachments: journalEvidence },
                       lines.map(l => ({ accountId: l.accountId, dr: Number(l.dr) || 0, cr: Number(l.cr) || 0, memo: l.memo, contactId: l.contactId })))
                       .then(() => setForm(null)).catch(reportSaveError).finally(() => setBusy(false));
                   }} disabled={busy} className="btn-secondary">Save as draft</button>
@@ -858,16 +978,10 @@ export default function FinanceLedger() {
                     setBusy(true);
                     const jl = lines.map(l => ({ accountId: l.accountId, dr: Number(l.dr) || 0, cr: Number(l.cr) || 0, memo: l.memo, contactId: l.contactId }));
                     const jno = f.no || nextNo(f.fx ? 'FX' : 'MJ', 'journal');
-                    postJournal({ no: jno, source: f.fx ? 'fx' : 'journal', date: f.date || today(), ref: f.refNo, notes: f.memo, createdBy: me, siteId: f.siteId || undefined }, jl)
-                      .then(async () => {
-                        if (f.reverseDate) {
-                          await postJournal({ no: `REV-${jno}`, source: 'journal', date: f.reverseDate, ref: `Reversal of ${jno}`, notes: f.memo, createdBy: me, siteId: f.siteId || undefined },
-                            jl.map(l => ({ accountId: l.accountId, dr: l.cr, cr: l.dr, memo: l.memo ? `Reversal — ${l.memo}` : 'Reversal', contactId: l.contactId })));
-                        }
-                      })
+                    saveManualJournal({ no: jno, source: f.fx ? 'fx' : 'journal', date: f.date || today(), ref: f.refNo, notes: f.memo, status: 'published', siteId: f.siteId || undefined, reverseDate: f.reverseDate, deferReversal: f.deferReversal !== 'false', attachments: journalEvidence }, jl)
                       .then(() => setForm(null)).catch(reportSaveError).finally(() => setBusy(false));
                   } else void submitDoc();
-                }} disabled={busy || (form.kind === 'journal' && Math.abs(r2(lines.reduce((s, l) => s + (Number(l.dr) || 0), 0)) - r2(lines.reduce((s, l) => s + (Number(l.cr) || 0), 0))) > 0.005)} className="btn-primary">{busy ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}{form.kind === 'journal' ? 'Save and publish' : ['invoice', 'quote', 'sales_order', 'bill'].includes(form.kind) ? 'Save & issue' : `Post ${KIND_LABEL[form.kind]?.toLowerCase()}`}</button>
+                }} disabled={busy || (form.kind === 'journal' && Math.abs(r2(lines.reduce((s, l) => s + (Number(l.dr) || 0), 0)) - r2(lines.reduce((s, l) => s + (Number(l.cr) || 0), 0))) > 0.005)} className="btn-primary">{busy ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}{form.kind === 'journal' ? (isAccountant ? 'Submit for approval' : 'Save and publish') : ['invoice', 'quote', 'sales_order', 'bill'].includes(form.kind) ? (isAccountant && ['invoice', 'bill'].includes(form.kind) ? 'Submit for approval' : 'Save & issue') : `Post ${KIND_LABEL[form.kind]?.toLowerCase()}`}</button>
               </div>
             </div>
           )}
@@ -884,28 +998,28 @@ export default function FinanceLedger() {
                 : 'Invoices are generated automatically on schedule — posted to the ledger like a normal invoice (DR AR / CR income / CR VAT).'}</p>
               {recForm && (
                 <div className="card p-4 mb-4 space-y-3">
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                     <div><label className="label">Profile name</label><input className="input" placeholder={isExp ? 'e.g. Office internet subscription' : 'e.g. Monthly management fee'} value={recForm.name} onChange={e => setRecForm(v => v && ({ ...v, name: e.target.value }))} /></div>
                     <div><label className="label">Repeat every</label>
-                      <select className="select" value={recForm.frequency} onChange={e => setRecForm(v => v && ({ ...v, frequency: e.target.value as 'weekly' | 'monthly' | 'yearly' }))}>
+                      <SearchableSelect className="select" value={recForm.frequency} onChange={e => setRecForm(v => v && ({ ...v, frequency: e.target.value as 'weekly' | 'monthly' | 'yearly' }))}>
                         <option value="weekly">Week</option><option value="monthly">Month</option><option value="yearly">Year</option>
-                      </select></div>
+                      </SearchableSelect></div>
                     <div><label className="label">Start date</label><input className="input" type="date" value={recForm.nextRun} onChange={e => setRecForm(v => v && ({ ...v, nextRun: e.target.value }))} /></div>
                     <div><label className="label">Ends on</label><input className="input" type="date" value={recForm.endDate ?? ''} onChange={e => setRecForm(v => v && ({ ...v, endDate: e.target.value }))} />
                       <label className="flex items-center gap-1.5 text-xs text-slate-500 mt-1"><input type="checkbox" checked={!recForm.endDate} onChange={e => setRecForm(v => v && ({ ...v, endDate: e.target.checked ? undefined : addDays(v.nextRun, 365) }))} />Never expires</label></div>
                     <div><label className="label">{isExp ? 'Vendor (opt.)' : 'Customer'}</label>
-                      <select className="select" value={recForm.contactId} onChange={e => setRecForm(v => v && ({ ...v, contactId: e.target.value }))}>
+                      <SearchableSelect className="select" value={recForm.contactId} onChange={e => setRecForm(v => v && ({ ...v, contactId: e.target.value }))}>
                         <option value="">Choose…</option>
                         {finContacts.filter(c => isExp ? (c.type === 'vendor' || c.type === 'both') : (c.type === 'customer' || c.type === 'both')).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </select></div>
+                      </SearchableSelect></div>
                     {isExp && (
                       <div><label className="label">Paid through</label>
-                        <select className="select" value={recForm.paidThroughId} onChange={e => setRecForm(v => v && ({ ...v, paidThroughId: e.target.value }))}>
+                        <SearchableSelect className="select" value={recForm.paidThroughId} onChange={e => setRecForm(v => v && ({ ...v, paidThroughId: e.target.value }))}>
                           {finAccounts.filter(a => ['Cash', 'Bank'].includes(a.type)).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}
-                        </select></div>
+                        </SearchableSelect></div>
                     )}
                     <div><label className="label">VAT (₦)</label><input className="input" type="number" min={0} value={recForm.vat} onChange={e => setRecForm(v => v && ({ ...v, vat: e.target.value }))} /></div>
-                    <div className="col-span-2"><label className="label">Notes</label><input className="input" value={recForm.memo} onChange={e => setRecForm(v => v && ({ ...v, memo: e.target.value }))} /></div>
+                    <div className="sm:col-span-2"><label className="label">Notes</label><input className="input" value={recForm.memo} onChange={e => setRecForm(v => v && ({ ...v, memo: e.target.value }))} /></div>
                   </div>
                   <div className="space-y-2">
                     {recLines.map((l, i) => (
@@ -955,6 +1069,7 @@ export default function FinanceLedger() {
             <div>
               <h3 className="font-black text-slate-900 mb-2">Journal entries</h3>
               <p className="text-xs text-slate-500 mb-3">Every balanced double-entry in the books — manual journals, FX adjustments, and the auto-posted entries behind each document.</p>
+              {reversingId && <form className="card p-4 flex flex-wrap gap-3 items-end" onSubmit={async event => { event.preventDefault(); setBusy(true); try { await reverseManualJournal(reversingId, reversalDate, deferReversal); setReversingId(''); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }}><label className="label">Reverse journal date<input className="input" type="date" required min={finJournalEntries.find(e => e.id === reversingId)?.date} value={reversalDate} onChange={e => setReversalDate(e.target.value)} /></label><label className="text-xs flex gap-2"><input type="checkbox" checked={deferReversal} onChange={e => setDeferReversal(e.target.checked)} />Publish reverse journal only on the reverse journal date</label><button disabled={busy} className="btn-primary">Create reversal</button><button type="button" className="btn-secondary" onClick={() => setReversingId('')}>Cancel</button></form>}
               <div className="card divide-y divide-slate-100">
                 {finJournalEntries.map(e => {
                   const ls = finJournalLines.filter(l => l.entryId === e.id);
@@ -969,21 +1084,36 @@ export default function FinanceLedger() {
                         <span className={`badge ${e.source === 'journal' ? 'bg-violet-100 text-violet-700' : e.source === 'fx' ? 'bg-sky-100 text-sky-700' : 'bg-slate-100 text-slate-600'}`}>{e.source}</span>
                         <span className="flex-1 font-semibold text-slate-700 truncate">{e.ref ?? e.notes ?? (srcDoc ? `${KIND_LABEL[srcDoc.kind]} ${srcDoc.no}` : '—')}</span>
                         <span className="font-bold text-slate-900 tabular-nums">{fmt(tot)}</span>
-                        <span className={`badge ${STATUS_COLORS[e.status] ?? 'bg-slate-100 text-slate-500'}`}>{e.status}</span>
+                        <span className={`badge ${STATUS_COLORS[e.status] ?? 'bg-slate-100 text-slate-500'}`}>{e.publishOn && e.status === 'draft' ? `Scheduled ${e.publishOn}` : e.status.replace('_', ' ')}</span>
+                        {e.status === 'pending_approval' && <>
+                          <span className="text-[11px] text-amber-700 whitespace-nowrap">Awaiting approval{e.submittedBy ? ` · ${e.submittedBy}` : ''}</span>
+                          {canApprove && <>
+                            <button disabled={busy} onClick={() => void decideJournal(e.id, true)} className="text-[11px] font-bold text-emerald-600 whitespace-nowrap">Approve</button>
+                            <button disabled={busy} onClick={() => void decideJournal(e.id, false)} className="text-[11px] font-bold text-red-500 whitespace-nowrap">Return</button>
+                          </>}
+                        </>}
+                        {e.reversalOf && <span className="text-xs">Reverses {finJournalEntries.find(x => x.id === e.reversalOf)?.no ?? e.reversalOf}</span>}
+                        {standalone && e.status === 'published' && ['journal', 'fx'].includes(e.source) && !e.reversalOf && !finJournalEntries.some(x => x.reversalOf === e.id) && <button className="btn-secondary text-xs" onClick={() => { setReversingId(e.id); setReversalDate(today()); }}>Reverse</button>}
+                        <label className="btn-secondary text-xs cursor-pointer"><Paperclip size={12} />Evidence ({e.attachments?.length ?? 0})<input className="hidden" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy} onChange={async event => { const file = event.target.files?.[0]; if (!file) return; setBusy(true); try { await attachJournalEvidence(e.id, await uploadJournalEvidence(file)); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} /></label>
                         <button onClick={() => setExpandId(exp => exp === e.id ? null : e.id)} className="text-[11px] font-semibold text-brand-600 whitespace-nowrap">Lines</button>
-                        {e.status === 'draft' && (
+                        {e.status === 'draft' && (isAccountant ? (
+                          <button onClick={async () => { try { await submitFinJournalForApproval(e.id); } catch (err) { reportSaveError(err); } }} className="text-[11px] font-bold text-brand-600 whitespace-nowrap">Submit for approval</button>
+                        ) : (
                           <button onClick={async () => { try { await publishFinJournalEntry(e.id); } catch (err) { reportSaveError(err); } }} className="text-[11px] font-bold text-emerald-600 whitespace-nowrap">Publish</button>
-                        )}
+                        ))}
                         {standalone && e.status !== 'void' && (
                           <button onClick={async () => { if (confirm(`Void journal ${e.no}?`)) { try { await voidFinJournalEntry(e.id); } catch (err) { reportSaveError(err); } } }} className="text-[11px] text-red-500 font-semibold">Void</button>
                         )}
                       </div>
                       {expandId === e.id && (
-                        <div className="mt-2 ml-28 mr-2 rounded-lg bg-slate-50 border border-slate-200 p-3">
-                          <table className="w-full text-xs"><tbody>
+                        <div className="mt-2 ml-0 md:ml-28 mr-2 rounded-lg bg-slate-50 border border-slate-200 p-3">
+                          <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-xs"><tbody>
                             {ls.map(l => <tr key={l.id}><td className="py-1">{accName(l.accountId)}</td><td className="text-slate-400">{l.memo ?? ''}{l.contactId ? ` · ${contactName(l.contactId)}` : ''}</td><td className="text-right tabular-nums">{l.debit ? `DR ${fmt(l.debit)}` : ''}</td><td className="text-right tabular-nums">{l.credit ? `CR ${fmt(l.credit)}` : ''}</td></tr>)}
-                          </tbody></table>
+                          </tbody></table></div>
+                          {e.attachments?.map(a => <button key={a.path} className="btn-ghost text-xs" onClick={() => void openJournalEvidence(a.path).catch(reportSaveError)}><Paperclip size={12} />{a.name}</button>)}
                           {e.ref && <p className="text-[10px] text-slate-400 mt-2">Ref: {e.ref}</p>}
+                          {e.approvalNote && <p className="text-[10px] text-amber-700 mt-2">Returned for correction: {e.approvalNote}</p>}
+                          {e.approvedBy && <p className="text-[10px] text-slate-400 mt-2">Approved by {e.approvedBy}{e.submittedBy ? ` · submitted by ${e.submittedBy}` : ''}</p>}
                           {srcDoc && <p className="text-[10px] text-slate-400 mt-2">Source document: {KIND_LABEL[srcDoc.kind]} {srcDoc.no}</p>}
                         </div>
                       )}
@@ -1017,37 +1147,79 @@ export default function FinanceLedger() {
               </div>
             );
           })()}
+
+          {tab === 'banking' && (
+            <BankStatements onSettle={(line, doc, amount) => {
+              const kind = doc.kind === 'invoice' ? 'receipt' : 'payment';
+              openForm(kind);
+              setF(v => ({ ...v, linkedDocId: doc.id, contactId: doc.contactId ?? '', date: line.lineDate, bankAccountId: line.bankAccountId }));
+              setLines([{ accountId: acct(doc.kind === 'invoice' ? '1200' : '2000')!, amount: String(amount), memo: `${doc.kind === 'invoice' ? 'Invoice' : 'Bill'} ${doc.no} — stmt ${line.description.slice(0, 60)}` }]);
+            }} />
+          )}
         </div>
       )}
 
       {/* ---------- REPORTS ---------- */}
       {tab === 'reports' && (
         <div className="space-y-4">
+          <details className="card p-4">
+            <summary className="font-bold cursor-pointer">Auditor downloads · Excel / CSV</summary>
+            <div className="mt-3"><AccountingAuditExport key={report} initialKind={report === 'pl' ? 'pl' : report === 'bs' ? 'bs' : report === 'tb' ? 'trial' : 'ledger'} /></div>
+          </details>
           {/* Chart of accounts — editable by the accountant */}
-          <form onSubmit={async e => { e.preventDefault(); const el = e.currentTarget.elements as unknown as Record<string, HTMLInputElement>; try { await upsertFinAccount({ code: el.aCode.value.trim(), name: el.aName.value.trim(), type: el.aType.value }); e.currentTarget.reset(); } catch (err) { reportSaveError(err); } }} className="card p-4 grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
-            <div><label className="label">Account code</label><input name="aCode" className="input" placeholder="e.g. 6090" required /></div>
-            <div className="col-span-2"><label className="label">Account name</label><input name="aName" className="input" placeholder="e.g. HVAC maintenance" required /></div>
-            <div><label className="label">Type</label><select name="aType" className="select">{['Income','Other Income','Expense','Cost of Goods Sold','Other Expense','Cash','Bank','Accounts Receivable','Other Current Asset','Fixed Asset','Accounts Payable','Other Current Liability','Long Term Liability','Equity'].map(t => <option key={t}>{t}</option>)}</select></div>
-            <button className="btn-primary text-xs"><Plus size={12} />Add / update account</button>
-          </form>
+          <details className="card p-4">
+            <summary className="font-bold cursor-pointer">Chart of accounts · parent and sub-accounts ({finAccounts.length})</summary>
+            <div className="mt-3 space-y-3" ref={coaFormRef}>
+              <div className="flex gap-2 flex-wrap">
+                <button type="button" onClick={() => navigate('/finance/ledger/import/accounts')} className="btn-secondary text-xs"><Upload size={12} />Import accounts</button>
+              </div>
+              {editAcc && <p className="text-xs font-bold text-brand-700">Editing {editAcc.code} · {editAcc.name} — code and name are both editable. <button type="button" className="underline" onClick={() => { setEditAcc(null); setIsSubAccount(false); setParentAccount(''); }}>Cancel edit</button></p>}
+              <form key={editAcc?.id ?? 'new'} onSubmit={async e => { e.preventDefault(); const form = e.currentTarget; const el = form.elements as unknown as Record<string, HTMLInputElement>; setBusy(true); try { const fields = { code: el.aCode.value.trim(), name: el.aName.value.trim(), type: accountType, parentId: isSubAccount ? parentAccount : null }; if (editAcc) await updateFinAccount(editAcc.id, fields); else await upsertFinAccount(fields); form.reset(); setEditAcc(null); setParentAccount(''); setIsSubAccount(false); } catch (err) { reportSaveError(err); } finally { setBusy(false); } }} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 items-end p-3 bg-slate-50 rounded-xl">
+                <div><label className="label">Account code</label><input name="aCode" className="input" placeholder="e.g. 6090" defaultValue={editAcc?.code ?? ''} required /></div>
+                <div className="sm:col-span-2"><label className="label">Account name</label><input name="aName" className="input" placeholder="e.g. HVAC maintenance" defaultValue={editAcc?.name ?? ''} required /></div>
+                <div><label className="label">Type</label><SearchableSelect name="aType" className="select" value={accountType} onChange={e => { setAccountType(e.target.value); setParentAccount(''); }}>{['Income','Other Income','Expense','Cost of Goods Sold','Other Expense','Cash','Bank','Accounts Receivable','Other Current Asset','Fixed Asset','Accounts Payable','Other Current Liability','Long Term Liability','Equity'].map(t => <option key={t}>{t}</option>)}</SearchableSelect></div>
+                <label className="text-xs flex gap-2"><input type="checkbox" checked={isSubAccount} onChange={e => setIsSubAccount(e.target.checked)} />Make this a sub-account</label>
+                {isSubAccount && <label className="label">Parent account<SearchableSelect className="select" required value={parentAccount} onChange={e => setParentAccount(e.target.value)}><option value="">Select parent account</option>{finAccounts.filter(a => a.type === accountType && a.id !== editAcc?.id).map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</SearchableSelect></label>}
+                <button disabled={busy} className="btn-primary text-xs"><Plus size={12} />{editAcc ? 'Save changes' : 'Add / update account'}</button>
+              </form>
+              <div className="flex gap-2 flex-wrap">
+                <input className="input max-w-xs" placeholder="Search code or account name…" value={coaQuery} onChange={e => setCoaQuery(e.target.value)} />
+                <SearchableSelect className="select max-w-[200px]" value={coaTypeFilter} onChange={e => setCoaTypeFilter(e.target.value)}>
+                  <option value="">All types</option>
+                  {['Income','Other Income','Expense','Cost of Goods Sold','Other Expense','Cash','Bank','Accounts Receivable','Other Current Asset','Fixed Asset','Accounts Payable','Other Current Liability','Long Term Liability','Equity'].map(t => <option key={t}>{t}</option>)}
+                </SearchableSelect>
+              </div>
+              <div className="table-scroll"><table className="w-full text-sm"><thead><tr><th className="table-header">Code</th><th className="table-header">Account</th><th className="table-header hidden sm:table-cell">Type</th><th className="table-header hidden sm:table-cell">Parent account</th><th className="table-header w-16" /></tr></thead><tbody>{accountRows.filter(({ account: a }) => (!coaTypeFilter || a.type === coaTypeFilter) && (!coaQuery.trim() || `${a.code} ${a.name}`.toLowerCase().includes(coaQuery.trim().toLowerCase()))).map(({ account: a, depth }) => <tr key={a.id} className="table-row"><td className="table-cell mono">{a.code}</td><td className="table-cell" style={{ paddingLeft: depth * 20 + 14 }}>{a.parentId ? '↳ ' : ''}{a.name}</td><td className="table-cell hidden sm:table-cell">{a.type}</td><td className="table-cell hidden sm:table-cell">{a.parentId ? `${finAccounts.find(p => p.id === a.parentId)?.code ?? ''} · ${accName(a.parentId)}` : 'Parent / standalone'}</td><td className="table-cell text-right whitespace-nowrap">{isAccountant ? null : <><button type="button" disabled={busy} title="Edit account code / name / type" onClick={() => { setEditAcc(a); setAccountType(a.type); setIsSubAccount(!!a.parentId); setParentAccount(a.parentId ?? ''); coaFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} className="text-slate-400 hover:text-brand-600 mr-2"><Pencil size={14} /></button><button type="button" disabled={busy} title="Delete account (only allowed when nothing references it)" onClick={async () => { if (finBudgets.some(b => b.lines.some(l => l.accountId === a.id))) return alert('Cannot delete: a budget uses this account. Remove it from the budget first.'); if (!confirm(`Delete account ${a.code} · ${a.name}?`)) return; setBusy(true); try { await deleteFinAccount(a.id); } catch (err) { alert((err as Error).message); } finally { setBusy(false); } }} className="text-red-400 hover:text-red-600"><Trash2 size={14} /></button></>}</td></tr>)}</tbody></table></div>
+            </div>
+          </details>
           <div className="flex gap-2 flex-wrap items-center">
-            {([['tb', 'Trial balance'], ['pl', 'Profit & loss'], ['bs', 'Balance sheet'], ['acct', 'Account transactions'], ['ar', 'Receivables aging'], ['ap', 'Payables aging'], ['cf', 'Cash flow'], ['ratios', 'Ratios & equity'], ['tax', 'VAT & WHT summary'], ['budget', 'Budget vs actual'], ['vendor', 'Vendor spend']] as const).map(([id, label]) => (
-              <button key={id} onClick={() => setReport(id)} className={`px-3.5 py-2 text-xs font-bold rounded-lg ${report === id ? 'bg-brand-600 text-white' : 'bg-white border border-slate-200 text-slate-500'}`}>{label}</button>
+            {([['tb', 'Trial balance'], ['pl', 'Profit & loss'], ['bs', 'Balance sheet'], ['gl', 'General ledger'], ['acct', 'Account transactions'], ['ar', 'Receivables aging'], ['ap', 'Payables aging'], ['cf', 'Cash flow'], ['ratios', 'Ratios & equity'], ['tax', 'VAT & WHT summary'], ['budget', 'Budget vs actual'], ['vendor', 'Vendor spend']] as const).map(([id, label]) => (
+              <button key={id} onClick={() => setReport(id)} className={`px-3.5 py-1.5 text-xs font-bold rounded-lg border transition-colors ${report === id ? 'bg-brand-600 text-white border-brand-600' : 'bg-white border-slate-200 text-slate-500 hover:text-slate-700 hover:border-slate-300'}`}>{label}</button>
             ))}
-            <button onClick={exportLedger} className="px-3.5 py-2 text-xs font-bold rounded-lg bg-emerald-700 text-white ml-auto">Export ledger · CSV</button>
-            <select aria-label="Filter by facility" className="select text-xs max-w-[180px]" value={repSite} onChange={e => setRepSite(e.target.value)}><option value="">All facilities</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+          </div>
+          <div className="flex gap-2 flex-wrap items-center justify-end">
+            <SearchableSelect aria-label="Filter by facility" className="select text-xs w-auto min-w-[160px]" value={repSite} onChange={e => setRepSite(e.target.value)}><option value="">Company + all facilities</option><option value="company">Propel / Company (admin)</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</SearchableSelect>
+            <button onClick={exportLedger} className="btn-secondary"><Download size={12} />Export ledger · CSV</button>
           </div>
 
           {report === 'tb' && (
             <div className="card p-5">
-              <h2 className="font-black text-slate-900 mb-1">Trial balance{repSite ? ` — ${siteName(repSite)}` : ''}</h2>
+              <h2 className="font-black text-slate-900 mb-1">Trial balance{repSite ? ` — ${repSite === 'company' ? 'Company / admin' : siteName(repSite)}` : ''}</h2>
               <p className="text-[11px] text-slate-400 mb-3">Click an account to see every posted ledger line — where the money came from and which document created it.</p>
-              <table className="w-full text-sm">
+              <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-sm">
                 <thead><tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100"><th className="py-2">Account</th><th>Type</th><th className="text-right">Debit</th><th className="text-right">Credit</th></tr></thead>
                 <tbody className="divide-y divide-slate-50">
-                  {finAccounts.filter(a => repBal(a.id) !== 0).map(a => (
+                  {TB_TYPE_ORDER.map(type => {
+                    const depthOf = (a: FinAccount): number => { let d = 0, p = finAccounts.find(x => x.id === a.parentId); while (p && d < 10) { d++; p = finAccounts.find(x => x.id === p!.parentId); } return d; };
+                    const inType = accountRows.map(r => r.account).filter(a => a.type === type && repBal(a.id) !== 0);
+                    if (!inType.length) return null;
+                    const dr = inType.reduce((s, a) => s + Math.max(0, repBal(a.id)), 0), cr = -inType.reduce((s, a) => s + Math.min(0, repBal(a.id)), 0);
+                    return (
+                    <Fragment key={type}>
+                    <tr><td colSpan={4} className="pt-4 pb-1 font-bold text-slate-800">{type}</td></tr>
+                    {inType.map(a => (
                     <Fragment key={a.id}>
-                    <tr className="cursor-pointer hover:bg-slate-50" onClick={() => setTbExpand(tbExpand === a.id ? null : a.id)}><td className="py-1.5 font-semibold">{a.code} · {a.name} <span className="text-[10px] text-brand-600 font-bold">{tbExpand === a.id ? '▾' : '▸'}</span></td><td className="text-xs text-slate-400">{a.type}</td><td className="text-right tabular-nums">{repBal(a.id) > 0 ? fmt(repBal(a.id)) : ''}</td><td className="text-right tabular-nums">{repBal(a.id) < 0 ? fmt(-repBal(a.id)) : ''}</td></tr>
+                    <tr className="cursor-pointer hover:bg-slate-50" onClick={() => setTbExpand(tbExpand === a.id ? null : a.id)}><td className="py-1.5" style={{ paddingLeft: 16 + depthOf(a) * 20 }}>{a.code} · {a.name} <span className="text-[10px] text-brand-600 font-bold">{tbExpand === a.id ? '▾' : '▸'}</span></td><td className="text-xs text-slate-400">{a.type}</td><td className="text-right tabular-nums">{repBal(a.id) > 0 ? fmt(repBal(a.id)) : ''}</td><td className="text-right tabular-nums">{repBal(a.id) < 0 ? fmt(-repBal(a.id)) : ''}</td></tr>
                     {tbExpand === a.id && (() => {
                       const siteTotals = new Map<string, number>();
                       const published = new Set(finJournalEntries.filter(e => e.status === 'published').map(e => e.id));
@@ -1056,68 +1228,81 @@ export default function FinanceLedger() {
                         const sid = l.siteId ?? siteByDocId.get(e.sourceId ?? '') ?? 'unassigned';
                         siteTotals.set(sid, (siteTotals.get(sid) ?? 0) + l.debit - l.credit);
                       });
-                      const parts = [...siteTotals.entries()].filter(([, v]) => v !== 0).map(([sid, v]) => `${sid === 'unassigned' ? 'Unallocated' : siteName(sid)} ${fmt(Math.abs(v))}${v < 0 ? ' CR' : ''}`);
+                      const parts = [...siteTotals.entries()].filter(([, v]) => v !== 0).map(([sid, v]) => `${sid === 'unassigned' ? 'Company / admin' : siteName(sid)} ${fmt(Math.abs(v))}${v < 0 ? ' CR' : ''}`);
                       return (
                       <tr key={`${a.id}-detail`}><td colSpan={4} className="py-0">
                         {!repSite && parts.length > 0 && <p className="text-[11px] font-bold text-slate-500 bg-slate-100 px-4 py-1.5">By facility: {parts.join(' · ')}</p>}
-                        <table className="w-full text-xs bg-slate-50 rounded">
+                        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-xs bg-slate-50 rounded">
                           <tbody className="divide-y divide-slate-100">
-                            {finJournalEntries.filter(e => e.status === 'published' && finJournalLines.some(l => l.entryId === e.id && l.accountId === a.id && (!repSite || (l.siteId ?? siteByDocId.get(e.sourceId ?? '')) === repSite))).map(e => {
+                            {finJournalEntries.filter(e => e.status === 'published' && finJournalLines.some(l => l.entryId === e.id && l.accountId === a.id && (!repSite || repSiteMatch(l.siteId ?? siteByDocId.get(e.sourceId ?? ''))))).map(e => {
                               const src = finDocuments.find(d => d.id === e.sourceId);
                               return finJournalLines.filter(l => l.entryId === e.id && l.accountId === a.id).map(l => {
                                 const lSite = l.siteId ?? src?.siteId;
                                 return (
-                                <tr key={l.id}><td className="py-1.5 pl-4 text-slate-400 w-24">{e.date}</td><td className="font-mono w-24">{e.no}</td><td className="text-slate-500">{src ? `${src.no} · ${KIND_LABEL[src.kind] ?? src.kind}` : e.source === 'payment' ? `${e.sourceId ?? e.no} · Facility payment` : 'Manual journal'}{lSite ? ` · ${siteName(lSite)}` : ''}{l.memo ? ` — ${l.memo}` : ''}</td><td className="text-right tabular-nums w-24">{l.debit ? fmt(l.debit) : ''}</td><td className="text-right tabular-nums w-24">{l.credit ? fmt(l.credit) : ''}</td></tr>
+                                <tr key={l.id}><td className="py-1.5 pl-4 text-slate-400 w-24">{e.date}</td><td className="font-mono w-24">{e.no}</td><td className="text-slate-500">{src ? `${src.no} · ${KIND_LABEL[src.kind] ?? src.kind}` : e.source === 'payment' ? `${e.ref ?? e.no} · Facility payment` : e.source === 'facility_bill' ? `${e.ref ?? e.no} · Facility bill` : 'Manual journal'}{lSite ? ` · ${siteName(lSite)}` : ' · Company / admin'}{l.memo ? ` — ${l.memo}` : ''}</td><td className="text-right tabular-nums w-24">{l.debit ? fmt(l.debit) : ''}</td><td className="text-right tabular-nums w-24">{l.credit ? fmt(l.credit) : ''}</td></tr>
                                 );
                               });
                             })}
                           </tbody>
-                        </table>
+                        </table></div>
                       </td></tr>
                       );
                     })()}
                     </Fragment>
-                  ))}
+                    ))}
+                    <tr className="font-bold border-t border-slate-200"><td className="py-1.5">Total for {type}</td><td /><td className="text-right tabular-nums">{dr ? fmt(dr) : ''}</td><td className="text-right tabular-nums">{cr ? fmt(cr) : ''}</td></tr>
+                    </Fragment>
+                    );
+                  })}
                   <tr className="font-black border-t-2 border-slate-200"><td className="py-2">Total</td><td /><td className="text-right tabular-nums">{fmt(finAccounts.reduce((s, a) => s + Math.max(0, repBal(a.id)), 0))}</td><td className="text-right tabular-nums">{fmt(-finAccounts.reduce((s, a) => s + Math.min(0, repBal(a.id)), 0))}</td></tr>
                 </tbody>
-              </table>
+              </table></div>
             </div>
           )}
 
-          {report === 'pl' && (
-            <div className="card p-5">
-              <h2 className="font-black text-slate-900 mb-3">Profit &amp; loss</h2>
-              {(['Income', 'Other Income'] as const).map(t => (
-                <div key={t}><p className="text-[11px] font-bold uppercase text-slate-400 mt-3 mb-1">{t}</p>{finAccounts.filter(a => a.type === t && natural(a) !== 0).map(a => <div key={a.id} className="flex justify-between py-1 text-sm"><span>{a.name}</span><span className="tabular-nums">{fmt(natural(a))}</span></div>)}</div>
-              ))}
-              <div className="flex justify-between py-1.5 font-bold border-t border-slate-200 mt-1"><span>Total income</span><span className="tabular-nums">{fmt(pl.inc)}</span></div>
-              {(['Cost of Goods Sold', 'Expense', 'Other Expense'] as const).map(t => (
-                <div key={t}><p className="text-[11px] font-bold uppercase text-slate-400 mt-3 mb-1">{t}</p>{finAccounts.filter(a => a.type === t && natural(a) !== 0).map(a => <div key={a.id} className="flex justify-between py-1 text-sm"><span>{a.name}</span><span className="tabular-nums">({fmt(natural(a))})</span></div>)}</div>
-              ))}
-              <div className="flex justify-between py-1.5 font-bold border-t border-slate-200 mt-1"><span>Total expenses</span><span className="tabular-nums">({fmt(pl.exp)})</span></div>
-              <div className={`flex justify-between py-2 font-black text-base border-t-2 border-slate-300 mt-2 ${pl.net >= 0 ? 'text-emerald-600' : 'text-red-600'}`}><span>Net result</span><span className="tabular-nums">{fmt(pl.net)}</span></div>
-            </div>
-          )}
-
-          {report === 'bs' && (
-            <div className="card p-5">
-              <h2 className="font-black text-slate-900 mb-3">Balance sheet</h2>
-              {([['Assets', ['Cash', 'Bank', 'Accounts Receivable', 'Other Current Asset', 'Fixed Asset']], ['Liabilities', ['Accounts Payable', 'Other Current Liability', 'Long Term Liability']], ['Equity', ['Equity']]] as const).map(([title, types]) => (
-                <div key={title}>
-                  <p className="text-[11px] font-bold uppercase text-slate-400 mt-4 mb-1">{title}</p>
-                  {finAccounts.filter(a => (types as readonly string[]).includes(a.type) && natural(a) !== 0).map(a => <div key={a.id} className="flex justify-between py-1 text-sm"><span>{a.code} · {a.name}</span><span className="tabular-nums">{fmt(natural(a))}</span></div>)}
-                  <div className="flex justify-between py-1.5 font-bold border-t border-slate-200"><span>Total {title.toLowerCase()}</span><span className="tabular-nums">{fmt(finAccounts.filter(a => (types as readonly string[]).includes(a.type)).reduce((s, a) => s + natural(a), 0))}</span></div>
+          {report === 'gl' && (() => {
+            const debitNature = ['Cash', 'Bank', 'Accounts Receivable', 'Other Current Asset', 'Fixed Asset', 'Cost of Goods Sold', 'Expense', 'Other Expense'];
+            const summary = ledgerSummaryRows(finAccounts, a => { const g = grossByAccount.get(a.id) ?? { dr: 0, cr: 0 }; const net = Math.round((g.dr - g.cr) * 100) / 100; return [g.dr, g.cr, debitNature.includes(a.type) ? net : -net]; }, { showZero: showZeroAccts });
+            return (
+              <div className="card p-5 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-black text-slate-900">General Ledger{repSite ? ` — ${repSite === 'company' ? 'Company / admin' : siteName(repSite)}` : ''}</h2>
+                    <p className="text-[11px] text-slate-400">Total debits and credits per account, grouped by category · Posted entries to date · Amounts in ₦ · Click an account to see its transactions</p>
+                  </div>
+                  <label className="text-xs flex gap-2 items-center"><input type="checkbox" checked={showZeroAccts} onChange={e => setShowZeroAccts(e.target.checked)} />Show zero balances</label>
                 </div>
-              ))}
-              <div className="flex justify-between py-1.5 text-sm mt-1"><span className="text-slate-500">Retained result (P&L)</span><span className="tabular-nums">{fmt(pl.net)}</span></div>
-            </div>
-          )}
+                {Math.round(summary.debit * 100) !== Math.round(summary.credit * 100) && <p className="text-xs font-bold text-red-700 bg-red-50 rounded-lg px-3 py-2">Debits and credits differ by {fmt(summary.debit - summary.credit)}.</p>}
+                <StatementView rows={summary.rows} columns={['Debit', 'Credit', 'Balance']} onAccount={id => { setAcctId(id); setReport('acct'); }} />
+              </div>
+            );
+          })()}
+
+          {(report === 'pl' || report === 'bs') && (() => {
+            const statement = report === 'pl'
+              ? profitLossRows(finAccounts, a => [natural(a)], 1, { showZero: showZeroAccts })
+              : balanceSheetRows(finAccounts, a => [natural(a)], [pl.net], { showZero: showZeroAccts });
+            const diff = 'difference' in statement ? statement.difference[0] : 0;
+            return (
+              <div className="card p-5 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-black text-slate-900">{report === 'pl' ? 'Profit & Loss' : 'Balance Sheet'}</h2>
+                    <p className="text-[11px] text-slate-400">All posted entries to date · Basis: Accrual · Amounts in ₦ · Click an account to see its transactions</p>
+                  </div>
+                  <label className="text-xs flex gap-2 items-center"><input type="checkbox" checked={showZeroAccts} onChange={e => setShowZeroAccts(e.target.checked)} />Show zero balances</label>
+                </div>
+                {report === 'bs' && Math.round(diff * 100) !== 0 && <p className="text-xs font-bold text-red-700 bg-red-50 rounded-lg px-3 py-2">Out of balance by {fmt(diff)} — Total for Assets does not equal Total for Liabilities &amp; Equity. Check opening balances and unposted entries.</p>}
+                <StatementView rows={statement.rows} onAccount={id => { setAcctId(id); setReport('acct'); }} />
+              </div>
+            );
+          })()}
 
           {report === 'acct' && (
             <div className="card p-5">
-              <div className="mb-3"><select className="select max-w-xs" value={acctId} onChange={e => setAcctId(e.target.value)}><option value="">Pick an account…</option>{finAccounts.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></div>
+              <div className="mb-3"><SearchableSelect className="select max-w-xs" value={acctId} onChange={e => setAcctId(e.target.value)}><option value="">Pick an account…</option>{finAccounts.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</SearchableSelect></div>
               {acctId && (
-                <table className="w-full text-sm">
+                <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-sm">
                   <thead><tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100"><th className="py-2">Date</th><th>Entry</th><th>Memo</th><th className="text-right">Debit</th><th className="text-right">Credit</th></tr></thead>
                   <tbody className="divide-y divide-slate-50">
                     {finJournalEntries.filter(e => e.status === 'published' && finJournalLines.some(l => l.entryId === e.id && l.accountId === acctId)).map(e => (
@@ -1127,7 +1312,7 @@ export default function FinanceLedger() {
                     ))}
                     <tr className="font-black border-t-2 border-slate-200"><td colSpan={3} className="py-2">Balance</td><td colSpan={2} className="text-right tabular-nums">{fmt(bal(acctId))}</td></tr>
                   </tbody>
-                </table>
+                </table></div>
               )}
             </div>
           )}
@@ -1146,7 +1331,7 @@ export default function FinanceLedger() {
             return (
               <div className="card p-5">
                 <h2 className="font-black text-slate-900 mb-3">{report === 'ar' ? 'Receivables' : 'Payables'} aging</h2>
-                <table className="w-full text-sm">
+                <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-sm">
                   <thead><tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100"><th className="py-2">{report === 'ar' ? 'Customer' : 'Vendor'}</th><th>{report === 'ar' ? 'Invoice' : 'Bill'}</th><th>Due</th><th className="text-right">Current</th><th className="text-right">1–30d</th><th className="text-right">31–60d</th><th className="text-right">60d+</th></tr></thead>
                   <tbody className="divide-y divide-slate-50">
                     {rows.map(({ d, out, bucket }) => (
@@ -1156,7 +1341,7 @@ export default function FinanceLedger() {
                     ))}
                     <tr className="font-black border-t-2 border-slate-200"><td colSpan={3} className="py-2">Total outstanding</td><td colSpan={4} className="text-right tabular-nums">{fmt(rows.reduce((s, r) => s + r.out, 0))}</td></tr>
                   </tbody>
-                </table>
+                </table></div>
                 {rows.length === 0 && <p className="text-sm text-slate-400 py-4">No open {report === 'ar' ? 'invoices' : 'bills'}.</p>}
               </div>
             );
@@ -1182,11 +1367,11 @@ export default function FinanceLedger() {
                   <div className="p-3 rounded-xl bg-red-50"><p className="text-[11px] font-bold uppercase text-red-600">Money out</p><p className="text-lg font-black text-red-600">{fmt(outflow)}</p></div>
                   <div className="p-3 rounded-xl bg-slate-50"><p className="text-[11px] font-bold uppercase text-slate-500">Net movement</p><p className={`text-lg font-black ${inflow - outflow >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{fmt(inflow - outflow)}</p></div>
                 </div>
-                <table className="w-full text-sm"><tbody className="divide-y divide-slate-50">
+                <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-sm"><tbody className="divide-y divide-slate-50">
                   {Object.entries(bySource).map(([src, v]) => (
                     <tr key={src}><td className="py-1.5 font-semibold">{label[src] ?? src}</td><td className="text-right tabular-nums text-emerald-700">{v.in ? `+${fmt(v.in)}` : ''}</td><td className="text-right tabular-nums text-red-600">{v.out ? `−${fmt(v.out)}` : ''}</td></tr>
                   ))}
-                </tbody></table>
+                </tbody></table></div>
               </div>
             );
           })()}
@@ -1217,13 +1402,13 @@ export default function FinanceLedger() {
 
           {/* ---- VAT & WHT summary ---- */}
           {tab === 'reports' && report === 'tax' && (() => {
-            const taxIds = new Set(['acc_2100', 'acc_2110', 'acc_2120']);
+            const taxIds = new Set(['acc_1320','acc_1330','acc_2100','acc_2110','acc_2120',...finDocuments.flatMap(d=>[d.payload.taxAccountId,d.payload.whtAccountId].filter((id):id is string=>typeof id==='string'&&!!id))]);
             const rows = finAccounts.filter(a => taxIds.has(a.id) || /vat|wht|tax/i.test(a.name));
             const moved = new Set(finJournalLines.filter(l => rows.some(a => a.id === l.accountId)).map(l => l.accountId));
             return (
               <div className="card p-5">
                 <h2 className="font-black text-slate-900 mb-3">VAT &amp; WHT summary</h2>
-                <table className="w-full text-sm">
+                <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-sm">
                   <thead><tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100"><th className="py-2">Tax account</th><th className="text-right">Balance (owed)</th></tr></thead>
                   <tbody className="divide-y divide-slate-50">
                     {rows.filter(a => moved.has(a.id) || bal(a.id) !== 0).map(a => (
@@ -1231,7 +1416,7 @@ export default function FinanceLedger() {
                     ))}
                     <tr className="font-black border-t-2 border-slate-200"><td className="py-2">Total tax position</td><td className="text-right tabular-nums">{fmt(-rows.reduce((s, a) => s + bal(a.id), 0))}</td></tr>
                   </tbody>
-                </table>
+                </table></div>
                 {rows.length === 0 && <p className="text-sm text-slate-400 py-4">No tax accounts posted to yet — VAT on invoices lands in 2100, WHT withholding in 2110.</p>}
               </div>
             );
@@ -1241,15 +1426,14 @@ export default function FinanceLedger() {
             <div className="space-y-4">
               <div className="card p-5 space-y-3">
                 <h2 className="font-black text-slate-900">New budget</h2>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                  <input className="input" placeholder="Budget name" value={budName} onChange={e => setBudName(e.target.value)} />
-                  <select className="select" value={budPeriod} onChange={e => setBudPeriod(e.target.value)}>
-                    {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1, new Date().getFullYear() + 2].map(y => <option key={y} value={String(y)}>Jan {y} – Dec {y}</option>)}
-                  </select>
-                  <select className="select" value={budFreq} onChange={e => setBudFreq(e.target.value as 'monthly' | 'quarterly' | 'yearly')}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2">
+                  <label className="label">Budget name<input className="input" placeholder="e.g. Propel 2026" value={budName} onChange={e => setBudName(e.target.value)} /></label>
+                  <label className="label">Period start<input className="input" type="month" value={budStart} onChange={e => setBudStart(e.target.value)} /></label>
+                  <label className="label">Period end<input className="input" type="month" value={budEnd} onChange={e => setBudEnd(e.target.value)} /></label>
+                  <label className="label">Frequency<SearchableSelect className="select" value={budFreq} onChange={e => setBudFreq(e.target.value as 'monthly' | 'quarterly' | 'yearly')}>
                     <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option>
-                  </select>
-                  <p className="text-[11px] text-slate-400 self-center">Amounts below are per {budFreq === 'monthly' ? 'month' : budFreq === 'quarterly' ? 'quarter' : 'year'} — across income, expense, and balance-sheet accounts.</p>
+                  </SearchableSelect></label>
+                  <p className="text-[11px] text-slate-400 self-end pb-2">Amounts below are per {budFreq === 'monthly' ? 'month' : budFreq === 'quarterly' ? 'quarter' : 'year'} — across income, expense, and balance-sheet accounts.</p>
                 </div>
                 {budLines.map((l, i) => (
                   <div key={i} className="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -1263,7 +1447,8 @@ export default function FinanceLedger() {
                   <button onClick={async () => {
                     const ls = budLines.filter(l => l.accountId && Number(l.amount) > 0).map(l => ({ accountId: l.accountId, amount: Number(l.amount) }));
                     if (!budName.trim() || !ls.length) return alert('Name the budget and add at least one account line.');
-                    try { await upsertFinBudget({ name: budName.trim(), period: budPeriod.trim(), budgetPeriod: budFreq, lines: ls }); setBudName(''); setBudLines([{ accountId: '', amount: '' }]); } catch (e) { reportSaveError(e); }
+                    if (!budStart || !budEnd || budEnd < budStart) return alert('Pick a budget period — the end month must not be before the start month.');
+                    try { await upsertFinBudget({ name: budName.trim(), period: `${fmtMonth(budStart)} – ${fmtMonth(budEnd)}`, budgetPeriod: budFreq, lines: ls }); setBudName(''); setBudLines([{ accountId: '', amount: '' }]); } catch (e) { reportSaveError(e); }
                   }} className="btn-primary text-xs">Save budget</button>
                 </div>
               </div>
@@ -1271,22 +1456,48 @@ export default function FinanceLedger() {
               <div className="card p-5">
                 <div className="mb-3 flex items-center gap-3">
                   <h2 className="font-black text-slate-900">Budget vs actual</h2>
-                  <select className="select max-w-xs" value={budId} onChange={e => setBudId(e.target.value)}><option value="">Pick a budget…</option>{finBudgets.map(b => <option key={b.id} value={b.id}>{b.name} ({b.period}{b.budgetPeriod ? ` · ${b.budgetPeriod}` : ''})</option>)}</select>
+                  <SearchableSelect className="select max-w-xs" value={budId} onChange={e => setBudId(e.target.value)}><option value="">Pick a budget…</option>{finBudgets.map(b => <option key={b.id} value={b.id}>{b.name} ({b.period}{b.budgetPeriod ? ` · ${b.budgetPeriod}` : ''})</option>)}</SearchableSelect>
                 </div>
                 {budId && (() => {
                   const b = finBudgets.find(x => x.id === budId)!;
+                  const draft = budDraft ?? b.lines.map(l => ({ accountId: l.accountId, amount: String(l.amount) }));
+                  const dirty = budDraft !== null;
+                  const setRow = (i: number, patch: Partial<{ accountId: string; amount: string }>) => setBudDraft(draft.map((x, j) => j === i ? { ...x, ...patch } : x));
                   return (
-                    <table className="w-full text-sm">
-                      <thead><tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100"><th className="py-2">Account</th><th className="text-right">Budget</th><th className="text-right">Actual</th><th className="text-right">Variance</th></tr></thead>
-                      <tbody className="divide-y divide-slate-50">
-                        {b.lines.map(l => {
-                          const a = finAccounts.find(x => x.id === l.accountId);
-                          const actual = a ? natural(a) : 0;
-                          const variance = actual - l.amount;
-                          return <tr key={l.accountId}><td className="py-1.5 font-semibold">{a?.name ?? l.accountId}</td><td className="text-right tabular-nums">{fmt(l.amount)}</td><td className="text-right tabular-nums">{fmt(actual)}</td><td className={`text-right tabular-nums font-bold ${variance >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{variance >= 0 ? '+' : ''}{fmt(variance)}</td></tr>;
-                        })}
-                      </tbody>
-                    </table>
+                    <div className="space-y-3">
+                      <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-sm">
+                        <thead><tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100"><th className="py-2">Account</th><th className="text-right">Budget</th><th className="text-right">Actual</th><th className="text-right">Variance</th><th></th></tr></thead>
+                        <tbody className="divide-y divide-slate-50">
+                          {draft.map((l, i) => {
+                            const a = finAccounts.find(x => x.id === l.accountId);
+                            const actual = a ? natural(a) : 0;
+                            const amount = Number(l.amount) || 0;
+                            const variance = actual - amount;
+                            const isNew = !b.lines.some(x => x.accountId === l.accountId);
+                            return (
+                              <tr key={`${l.accountId}-${i}`}>
+                                <td className="py-1.5 font-semibold">{isNew ? accountPicker(l.accountId, v => setRow(i, { accountId: v })) : a?.name ?? l.accountId}</td>
+                                <td className="text-right"><input className="input w-32 text-right tabular-nums" type="number" min={0} value={l.amount} onChange={e => setRow(i, { amount: e.target.value })} /></td>
+                                <td className="text-right tabular-nums">{fmt(actual)}</td>
+                                <td className={`text-right tabular-nums font-bold ${variance >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{variance >= 0 ? '+' : ''}{fmt(variance)}</td>
+                                <td className="text-right"><button type="button" onClick={() => setBudDraft(draft.filter((_, j) => j !== i))} className="text-red-400"><Trash2 size={14} /></button></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table></div>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={() => setBudDraft([...draft, { accountId: '', amount: '' }])} className="btn-secondary text-xs"><Plus size={12} />Add line</button>
+                        {dirty && <>
+                          <button onClick={async () => {
+                            const ls = draft.filter(l => l.accountId && Number(l.amount) > 0).map(l => ({ accountId: l.accountId, amount: Number(l.amount) }));
+                            if (!ls.length) return alert('A budget needs at least one account line with an amount.');
+                            try { await upsertFinBudget({ id: b.id, name: b.name, period: b.period, budgetPeriod: b.budgetPeriod, lines: ls }); setBudDraft(null); } catch (e) { reportSaveError(e); }
+                          }} className="btn-primary text-xs">Save changes</button>
+                          <button type="button" onClick={() => setBudDraft(null)} className="btn-secondary text-xs">Reset</button>
+                        </>}
+                      </div>
+                    </div>
                   );
                 })()}
               </div>
@@ -1310,7 +1521,7 @@ export default function FinanceLedger() {
                   <h2 className="font-black text-slate-900">Vendor spend history</h2>
                   <button onClick={() => downloadCsv(`vendor-spend-${today()}.csv`, [['Vendor', 'Documents', 'Billed', 'Paid', 'Credits', 'Open'], ...rows.map(([cid, v]) => [contactName(cid === 'unassigned' ? undefined : cid), v.docs, v.billed, v.paidOut, v.credits, r2(v.billed - v.paidOut - v.credits)])])} className="btn-secondary text-xs">Export CSV</button>
                 </div>
-                <table className="w-full text-sm">
+                <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Accounting data table"><table className="w-full text-sm">
                   <thead><tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100"><th className="py-2">Vendor</th><th className="text-right">Docs</th><th className="text-right">Billed</th><th className="text-right">Paid</th><th className="text-right">Credits</th><th className="text-right">Open</th></tr></thead>
                   <tbody className="divide-y divide-slate-50">
                     {rows.map(([cid, v]) => (
@@ -1318,37 +1529,19 @@ export default function FinanceLedger() {
                     ))}
                     {rows.length === 0 && <tr><td colSpan={6} className="py-8 text-center text-sm text-slate-400">No vendor spend recorded yet.</td></tr>}
                   </tbody>
-                </table>
+                </table></div>
               </div>
             );
           })()}
 
       {tab === 'connect' && <FinConnect />}
-      {tab === 'import' && <FinImport />}
+      {tab === 'import' && <FinImport key={pSub ?? 'default'} initialType={(['accounts', 'contacts', 'items', 'journals'] as const).includes(pSub as 'accounts' | 'contacts' | 'items' | 'journals') ? pSub as 'accounts' | 'contacts' | 'items' | 'journals' : undefined} />}
 
       {/* ---------- TRANSACTION LOCKING + BULK UPDATE ---------- */}
       {tab === 'lock' && (() => {
-        const lock = finDocuments.filter(d => d.kind === 'lock').sort((a, b) => b.date.localeCompare(a.date))[0];
-        const lockUntil = (lock?.payload.date as string | undefined) ?? null;
         return (
           <div className="space-y-4">
-            <div className="card p-5 space-y-3">
-              <h2 className="font-black text-slate-900">Transaction locking</h2>
-              <p className="text-xs text-slate-500">Blocks creating, editing or voiding entries dated on or before the lock date — use after closing a period.</p>
-              {lockUntil ? (
-                <div className="flex items-center gap-3">
-                  <span className="badge bg-amber-100 text-amber-800">Locked through {lockUntil}</span>
-                  <button onClick={async () => { if (confirm('Remove the lock? Entries in the closed period become editable again.')) { try { await updateFinDocument(lock.id, { status: 'void' }); } catch (e) { reportSaveError(e); } } }} className="btn-secondary text-xs">Unlock</button>
-                </div>
-              ) : <p className="text-sm text-slate-400">No active lock.</p>}
-              <div className="flex gap-2 items-end">
-                <div><label className="label">Lock entries on or before</label><input className="input w-40" type="date" value={lockDate} onChange={e => setLockDate(e.target.value)} /></div>
-                <button onClick={async () => {
-                  if (!lockDate) return;
-                  try { await createFinDocument({ kind: 'lock', no: `LOCK-${lockDate}`, date: lockDate, status: 'issued', total: 0, paid: 0, createdBy: me, payload: { date: lockDate } }); setLockDate(''); } catch (e) { reportSaveError(e); }
-                }} className="btn-primary text-xs">Set lock</button>
-              </div>
-            </div>
+            <SectionLocks />
 
             <div className="card p-5 space-y-3">
               <h2 className="font-black text-slate-900">Bulk update — reclassify postings</h2>
@@ -1362,6 +1555,42 @@ export default function FinanceLedger() {
                   if (!confirm(`Move ${n} posting(s) from "${accName(bulk.from)}" to "${accName(bulk.to)}"?`)) return;
                   try { await reclassifyFinLines(bulk.from, bulk.to); await logFinActivity(me, `Bulk-moved ${n} postings: ${accName(bulk.from)} → ${accName(bulk.to)}`); setBulk({ from: '', to: '' }); } catch (e) { reportSaveError(e); }
                 }} className="btn-primary text-xs">Move postings</button>
+              </div>
+            </div>
+
+            <div className="card p-5 space-y-3 border-2 border-red-200">
+              <h2 className="font-black text-red-700">Danger zone — clear finance data</h2>
+              <p className="text-xs text-slate-500">Permanently deletes the selected data. Documents are removed <strong>with their posted journal entries</strong>, so the ledger stays consistent. Use after testing, before loading real data. Journal evidence files in storage and the activity log are retained; every wipe is recorded. This cannot be undone — void/reverse is the normal correction path.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {([
+                  ['journals', 'Manual journals & drafts'],
+                  ['sales', 'Sales documents (invoices, receipts, credit notes, quotes, orders)'],
+                  ['purchases', 'Purchase documents (bills, payments, expenses, vendor credits)'],
+                  ['other', 'Other documents (bank transactions, projects, timesheets, locks)'],
+                  ['budgets', 'Budgets'],
+                  ['recurring', 'Recurring schedules'],
+                  ['migration', 'Migration batches'],
+                  ['contacts', 'Contacts'],
+                  ['items', 'Items / services'],
+                  ['accounts', 'Chart of accounts'],
+                ] as const).map(([id, label]) => (
+                  <label key={id} className="text-xs flex gap-2 items-center p-2 rounded-lg border border-slate-200 has-[:checked]:border-red-400 has-[:checked]:bg-red-50">
+                    <input type="checkbox" checked={!!wipeSel[id]} onChange={e => setWipeSel(s => ({ ...s, [id]: e.target.checked }))} />{label}
+                  </label>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-3 items-end">
+                <div><label className="label">Type CLEAR FINANCE DATA to confirm</label><input className="input w-64" value={wipeText} onChange={e => setWipeText(e.target.value)} placeholder="CLEAR FINANCE DATA" /></div>
+                <button className="btn-danger" disabled={busy || wipeText !== 'CLEAR FINANCE DATA' || !Object.values(wipeSel).some(Boolean)} onClick={async () => {
+                  const docKinds = ['sales', 'purchases', 'other'].filter(k => wipeSel[k]);
+                  const sections = ['journals', 'budgets', 'recurring', 'migration', 'contacts', 'items', 'accounts'].filter(s => wipeSel[s]);
+                  if (docKinds.length) sections.unshift('documents');
+                  const picked = [...docKinds, ...sections].join(', ');
+                  if (!confirm(`Permanently delete: ${picked}? This cannot be undone.`)) return;
+                  setBusy(true);
+                  try { await clearFinanceData(sections, docKinds.length ? docKinds : undefined); setWipeText(''); setWipeSel({}); }
+                  catch (e) { reportSaveError(e); } finally { setBusy(false); }
+                }}>Clear selected data</button>
               </div>
             </div>
           </div>

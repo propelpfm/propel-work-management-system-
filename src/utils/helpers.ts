@@ -1,5 +1,17 @@
 import { format, formatDistanceToNow, differenceInHours } from 'date-fns';
-import type { RequestStatus, Priority, UserRole } from '../types';
+import type { RequestStatus, Priority, UserRole, User } from '../types';
+
+export function getUserSiteIds(user: User | null, users: User[] = [], today = new Date().toISOString().slice(0, 10)): string[] {
+  if (!user || user.active === false) return [];
+  const profiles = [user, ...users.filter(profile => profile.actingForProfileId === user.id && profile.actingStart && profile.actingEnd && profile.actingStart <= today && profile.actingEnd >= today)];
+  return [...new Set(profiles.flatMap(profile => [profile.siteId, ...(profile.siteIds ?? [])]).filter((id): id is string => Boolean(id)))];
+}
+
+export function resolveActiveSiteId(user: User | null, previousUser: User | null, activeSiteId: string | null, users: User[] = []): string | null {
+  const allowed = getUserSiteIds(user, users);
+  if (user && user.id === previousUser?.id && user.role === previousUser.role && activeSiteId && allowed.includes(activeSiteId)) return activeSiteId;
+  return user?.siteId && allowed.includes(user.siteId) ? user.siteId : allowed[0] ?? null;
+}
 
 export const formatCurrency = (amount: number): string =>
   `₦${amount.toLocaleString('en-NG')}`;
@@ -13,6 +25,11 @@ export const formatDate = (iso: string): string => {
 
 export const formatDateTime = (iso: string): string =>
   format(new Date(iso), 'dd MMM yyyy, HH:mm');
+
+export function formatWATDateTime(iso: string): string {
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(date) + ' WAT' : '—';
+}
 
 export const timeAgo = (iso: string): string =>
   formatDistanceToNow(new Date(iso), { addSuffix: true });
@@ -122,12 +139,12 @@ export const dayKey = (iso?: string, daysAgo = 0): string => {
 
 // Spec §5.2 — clamp to month end (31 Jan + 1 month = 28 Feb, never 31 Feb)
 export const addMonths = (iso: string, n: number): string => {
-  const d = new Date(iso);
+  const d = new Date(`${iso}T00:00:00`);
   const day = d.getDate();
   const target = new Date(d.getFullYear(), d.getMonth() + n, 1);
   const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
   target.setDate(Math.min(day, lastDay));
-  return target.toISOString().slice(0, 10);
+  return format(target, 'yyyy-MM-dd');
 };
 
 export const vendorLabel = (v: { name: string; alias?: string }): string =>

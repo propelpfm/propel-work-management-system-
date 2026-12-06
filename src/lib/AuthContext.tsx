@@ -4,6 +4,7 @@ import { supabase } from './supabase';
 import { fetchUserByAuthId } from './db';
 import { useStore } from '../store/useStore';
 import type { User } from '../types';
+import { resolveActiveSiteId } from '../utils/helpers';
 
 interface AuthContextValue {
   supabaseUser: SupabaseUser | null;
@@ -45,7 +46,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAppUser(profile);
         // Populate currentUser immediately — portal pages read it before the
         // users fetch inside initSupabase resolves.
-        useStore.setState({ currentUser: profile, activeSiteId: profile.siteId ?? null });
+        useStore.setState(state => {
+          const users = state.users.some(user => user.id === profile.id) ? state.users.map(user => user.id === profile.id ? profile : user) : [...state.users, profile];
+          return { users, currentUser: profile, activeSiteId: resolveActiveSiteId(profile, state.currentUser, state.activeSiteId, users) };
+        });
         if (initializedForRef.current !== profile.id) {
           initializedForRef.current = profile.id;
           // Fire-and-forget: the shell renders immediately; data streams in
@@ -75,7 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const resetPassword = async (email: string) => {
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/login` });
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/set-password` });
     if (error) throw error;
   };
 

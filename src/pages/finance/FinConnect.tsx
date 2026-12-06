@@ -72,7 +72,8 @@ export default function FinConnect() {
             <Card title="Transaction locking" sub={`${finDocuments.filter(d => d.kind === 'lock' && d.status !== 'void').length ? 'Lock active' : 'No active lock'}`} to="/finance/ledger/lock" />
             <Card title="Bulk update" sub="Reclassify postings" to="/finance/ledger/lock" />
             <Card title="Budgets" sub={`${finBudgets.length} budgets`} to="/finance/ledger/reports/budget" />
-            <Card title="Import / export" sub="Zoho CSV in & out" to="/finance/ledger/import" />
+            <Card title="Import data" sub="Excel / CSV — accounts, contacts, items, journals" to="/finance/ledger/import" />
+            <Card title="Document migration" sub="Move Zoho invoices, bills & payments" to="/finance/ledger/import/documents" />
             <Card title="Activity log" sub="Who posted what" to="/finance/ledger/activity" />
           </div>
 
@@ -98,7 +99,7 @@ export default function FinConnect() {
         <h2 className="font-black text-slate-900">Posting rules</h2>
         <p className="text-xs text-slate-500 mt-1 mb-3">What each document does to the books.</p>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm min-w-[700px]">
             <thead>
               <tr className="text-left text-[11px] uppercase text-slate-400 border-b border-slate-100">
                 <th className="py-2 pr-4">Item</th><th className="pr-4">Debit</th><th className="pr-4">Credit</th><th>Shows up in</th>

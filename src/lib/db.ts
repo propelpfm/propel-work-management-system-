@@ -1,7 +1,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { compressImage } from '../utils/imageCompression';
-import type { User, Site, Vendor, Asset, MaintenanceRequest, Checklist, TreasuryEntry, PPMSchedule, Incident, PettyCashEntry, SupportTicket, Tenant, JobCompletion, ChecklistTemplate, ReconciliationEntry, FacilityVendorSLA, ServiceChargeInvoice } from '../types';
+import type { User, Site, Vendor, Asset, MaintenanceRequest, Checklist, TreasuryEntry, PPMSchedule, Incident, PettyCashEntry, SupportTicket, Tenant, JobCompletion, ChecklistTemplate, ReconciliationEntry, FacilityVendorSLA, ServiceChargeInvoice, VendorFieldDef } from '../types';
 
 export interface AppNotification {
   id: string;
@@ -66,7 +66,9 @@ function userFromRow(row: Record<string, unknown>): User {
   return { id: String(row.id), name: String(row.name), email: String(row.email), role: row.role as User['role'], siteId: row.site_id ? String(row.site_id) : undefined, siteIds: Array.isArray(row.site_ids) ? row.site_ids.map(String) : [], avatar: row.avatar ? String(row.avatar) : undefined, department: String(row.department ?? ''), phone: String(row.phone ?? ''), trade: String(row.trade ?? ''), active: Boolean(row.active), notes: String(row.notes ?? ''),
     actingForProfileId: row.acting_for_profile_id ? String(row.acting_for_profile_id) : undefined,
     actingStart: row.acting_start ? String(row.acting_start) : undefined, actingEnd: row.acting_end ? String(row.acting_end) : undefined,
-    actingHandover: (row.acting_handover ?? {}) as Record<string, unknown>, actingAcknowledgedAt: row.acting_acknowledged_at ? String(row.acting_acknowledged_at) : undefined };
+    actingHandover: (row.acting_handover ?? {}) as Record<string, unknown>, actingAcknowledgedAt: row.acting_acknowledged_at ? String(row.acting_acknowledged_at) : undefined,
+    financeLevel: (row.finance_level as User['financeLevel']) ?? undefined,
+    financeModules: Array.isArray(row.finance_modules) ? row.finance_modules.map(String) : undefined };
 }
 
 function vendorFromRow(row: Record<string, unknown>): Vendor {
@@ -81,7 +83,8 @@ function vendorFromRow(row: Record<string, unknown>): Vendor {
     approvalStatus: row.approval_status ? (row.approval_status as Vendor['approvalStatus']) : 'approved',
     requestedBy: row.requested_by ? String(row.requested_by) : undefined,
     guarantorProfileId: row.guarantor_profile_id ? String(row.guarantor_profile_id) : undefined,
-    documents: Array.isArray(row.documents) ? row.documents as Vendor['documents'] : [], createdAt: String(row.created_at),
+    documents: Array.isArray(row.documents) ? row.documents as Vendor['documents'] : [],
+    customFields: (row.custom_fields ?? {}) as Vendor['customFields'], createdAt: String(row.created_at),
   };
 }
 
@@ -98,7 +101,7 @@ function vendorToRow(vendor: Partial<Vendor>) {
     ...(vendor.phone !== undefined && { phone: vendor.phone }), ...(vendor.email !== undefined && { email: vendor.email }), ...(vendor.alias !== undefined && { alias: vendor.alias }), ...(vendor.tin !== undefined && { tin: vendor.tin }),
     ...(vendor.verified !== undefined && { verified: vendor.verified }), ...(vendor.approvalStatus !== undefined && { approval_status: vendor.approvalStatus }),
     ...(vendor.requestedBy !== undefined && { requested_by: vendor.requestedBy }), ...(vendor.guarantorProfileId !== undefined && { guarantor_profile_id: vendor.guarantorProfileId }),
-    ...(vendor.documents !== undefined && { documents: vendor.documents }),
+    ...(vendor.documents !== undefined && { documents: vendor.documents }), ...(vendor.customFields !== undefined && { custom_fields: vendor.customFields }),
   };
 }
 
@@ -118,7 +121,7 @@ function requestFromRow(row: Record<string, unknown>): MaintenanceRequest {
   return {
     id: String(row.id), requestNumber: String(row.request_number), siteId: String(row.site_id), siteName: String(row.site_name),
     submittedBy: String(row.submitted_by), submittedByName: String(row.submitted_by_name), description: String(row.description),
-    category: row.category ? String(row.category) : undefined, budgetCategoryId: row.budget_category_id ? String(row.budget_category_id) : undefined, location: row.location ? String(row.location) : undefined,
+    category: row.category ? String(row.category) : undefined, budgetCategoryId: row.budget_category_id ? String(row.budget_category_id) : undefined, budgetLineItemId: row.budget_line_item_id ? String(row.budget_line_item_id) : undefined, isAdvanceRequest: Boolean(row.is_advance_request), location: row.location ? String(row.location) : undefined,
     slaAvailable: Boolean(row.sla_available), oneTimeVendor: (row.one_time_vendor ?? {}) as MaintenanceRequest['oneTimeVendor'],
     priority: row.priority as MaintenanceRequest['priority'], status: row.status as MaintenanceRequest['status'],
     vendorId: row.vendor_id ? String(row.vendor_id) : undefined, vendorAttendedAt: row.vendor_attended_at ? String(row.vendor_attended_at) : undefined, vendorName: row.vendor_name ? String(row.vendor_name) : undefined,
@@ -153,7 +156,7 @@ function requestToRow(request: Partial<MaintenanceRequest>) {
     ...(request.siteId !== undefined && { site_id: request.siteId }), ...(request.siteName !== undefined && { site_name: request.siteName }),
     ...(request.submittedBy !== undefined && { submitted_by: request.submittedBy }), ...(request.submittedByName !== undefined && { submitted_by_name: request.submittedByName }),
     ...(request.description !== undefined && { description: request.description }), ...(request.category !== undefined && { category: request.category }),
-    ...(request.budgetCategoryId !== undefined && { budget_category_id: request.budgetCategoryId }),
+    ...(request.budgetCategoryId !== undefined && { budget_category_id: request.budgetCategoryId }), ...(request.budgetLineItemId !== undefined && { budget_line_item_id: request.budgetLineItemId }), ...(request.isAdvanceRequest !== undefined && { is_advance_request: request.isAdvanceRequest }),
     ...(request.location !== undefined && { location: request.location }), ...(request.slaAvailable !== undefined && { sla_available: request.slaAvailable }),
     ...(request.oneTimeVendor !== undefined && { one_time_vendor: request.oneTimeVendor }),
     ...(request.priority !== undefined && { priority: request.priority }),
@@ -183,6 +186,12 @@ function requestToRow(request: Partial<MaintenanceRequest>) {
     ...(request.auditTrail !== undefined && { audit_trail: request.auditTrail }), ...(request.createdAt !== undefined && { created_at: request.createdAt }),
     ...(request.updatedAt !== undefined && { updated_at: request.updatedAt }),
   };
+}
+
+export async function ensureRequestPO(requestId: string): Promise<MaintenanceRequest> {
+  const { data, error } = await supabase.rpc('ensure_request_po', { p_request_id: requestId });
+  fail(error);
+  return requestFromRow(data as Record<string, unknown>);
 }
 
 export async function fetchUsers(): Promise<User[]> {
@@ -277,6 +286,18 @@ export async function upsertVendor(vendor: Partial<Vendor>): Promise<void> {
   const { error } = await supabase.from('vendors').upsert(vendorToRow(vendor)); fail(error);
 }
 
+export async function fetchVendorFieldDefs(): Promise<VendorFieldDef[]> {
+  const { data, error } = await supabase.from('vendor_field_defs').select('*').eq('active', true).order('position').order('label'); fail(error);
+  return (data ?? []).map(r => ({ id: String(r.id), label: String(r.label), required: Boolean(r.required), position: Number(r.position ?? 0), active: Boolean(r.active) }));
+}
+
+export async function upsertVendorFieldDef(def: Partial<VendorFieldDef> & { label: string }): Promise<void> {
+  const { error } = await supabase.from('vendor_field_defs').upsert({
+    ...(def.id !== undefined && { id: def.id }), label: def.label.trim(), required: !!def.required,
+    position: def.position ?? 0, ...(def.active !== undefined && { active: def.active }),
+  }); fail(error);
+}
+
 export async function fetchFacilityVendorSLAs(): Promise<FacilityVendorSLA[]> {
   const { data, error } = await supabase.from('facility_vendor_slas').select('*').order('created_at', { ascending: false }); fail(error);
   return (data ?? []).map(row => ({
@@ -365,7 +386,7 @@ async function fetchTreasury(): Promise<TreasuryEntry[]> {
 }
 
 function subscribe(table: string, refresh: () => Promise<void>): () => void {
-  const channel: RealtimeChannel = supabase.channel(`${table}-changes`).on('postgres_changes', { event: '*', schema: 'public', table }, refresh).subscribe();
+  const channel: RealtimeChannel = supabase.channel(`${table}-changes-${crypto.randomUUID()}`).on('postgres_changes', { event: '*', schema: 'public', table }, refresh).subscribe();
   return () => { void supabase.removeChannel(channel); };
 }
 
@@ -383,6 +404,10 @@ export function subscribeSites(callback: (sites: Site[]) => void): () => void {
 
 export function subscribeVendors(callback: (vendors: Vendor[]) => void): () => void {
   const refresh = async () => callback(await fetchVendors()); void refresh(); return subscribe('vendors', refresh);
+}
+
+export function subscribeVendorFieldDefs(callback: (defs: VendorFieldDef[]) => void): () => void {
+  const refresh = async () => callback(await fetchVendorFieldDefs()); void refresh(); return subscribe('vendor_field_defs', refresh);
 }
 
 export function subscribeAssets(callback: (assets: Asset[]) => void): () => void {
@@ -438,13 +463,53 @@ export async function addTreasuryEntryInDB(entry: TreasuryEntry): Promise<void> 
   const { error } = await supabase.from('treasury').insert({ id: entry.id, description: entry.description, source: entry.source, amount: entry.amount, type: entry.type, date: entry.date, recorded_by: entry.recordedBy }); fail(error);
 }
 
-export async function fetchNotifications(): Promise<AppNotification[]> {
-  const { data, error } = await supabase.from('notifications').select('*').order('created_at', { ascending: false }).limit(30); fail(error);
-  return (data ?? []).map(row => ({ id: row.id, title: row.title, body: row.body, link: row.link ?? undefined, readAt: row.read_at ?? undefined, createdAt: row.created_at }));
+const notificationFromRow = (row: Record<string, unknown>): AppNotification => ({
+  id: String(row.id), title: String(row.title), body: String(row.body),
+  link: row.link ? String(row.link) : undefined,
+  readAt: row.read_at ? String(row.read_at) : undefined, createdAt: String(row.created_at),
+});
+
+export async function fetchNotifications(profileId: string): Promise<AppNotification[]> {
+  const { data, error } = await supabase.from('notifications').select('*').eq('profile_id', profileId).order('created_at', { ascending: false }).limit(50); fail(error);
+  return (data ?? []).map(notificationFromRow);
 }
 
-export function subscribeNotifications(callback: (notifications: AppNotification[]) => void): () => void {
-  const refresh = async () => callback(await fetchNotifications()); void refresh(); return subscribe('notifications', refresh);
+export function subscribeNotifications(callback: (notifications: AppNotification[]) => void, profileId: string, onNew: (notification: AppNotification) => void, onError: (error: unknown) => void): () => void {
+  let active = true;
+  let refreshing = false;
+  let pending = false;
+  const refresh = async () => {
+    if (refreshing) { pending = true; return; }
+    refreshing = true;
+    try {
+      do {
+        pending = false;
+        const notifications = await fetchNotifications(profileId);
+        if (active) callback(notifications);
+      } while (pending && active);
+    } catch (error) {
+      if (active) onError(error);
+    } finally {
+      refreshing = false;
+    }
+  };
+  const channel = supabase.channel(`notifications-${profileId}-${crypto.randomUUID()}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `profile_id=eq.${profileId}` }, payload => {
+      if (!active) return;
+      if (payload.eventType === 'INSERT') onNew(notificationFromRow(payload.new));
+      void refresh();
+    })
+    .subscribe(status => { if (status === 'SUBSCRIBED') void refresh(); });
+  const recover = () => { if (document.visibilityState === 'visible') void refresh(); };
+  window.addEventListener('online', recover);
+  document.addEventListener('visibilitychange', recover);
+  void refresh();
+  return () => {
+    active = false;
+    window.removeEventListener('online', recover);
+    document.removeEventListener('visibilitychange', recover);
+    void supabase.removeChannel(channel);
+  };
 }
 
 function ppmFromRow(row: Record<string, unknown>): PPMSchedule {
@@ -486,6 +551,10 @@ function incidentFromRow(row: Record<string, unknown>): Incident {
     severity: row.severity as Incident['severity'], status: row.status as Incident['status'],
     attachments: (row.attachments ?? []) as Incident['attachments'], occurredAt: String(row.occurred_at), resolvedAt: row.resolved_at ? String(row.resolved_at) : undefined,
     resolutionNotes: row.resolution_notes ? String(row.resolution_notes) : undefined,
+    locationDetail: row.location_detail ? String(row.location_detail) : undefined,
+    assessment: row.assessment ? String(row.assessment) : undefined,
+    sequenceOfEvents: row.sequence_of_events ? String(row.sequence_of_events) : undefined,
+    securityMeasures: row.security_measures ? String(row.security_measures) : undefined,
     createdAt: String(row.created_at), updatedAt: String(row.updated_at),
   };
 }
@@ -498,13 +567,17 @@ function incidentToRow(incident: Partial<Incident>) {
     ...(incident.status !== undefined && { status: incident.status }), ...(incident.attachments !== undefined && { attachments: incident.attachments }),
     ...(incident.occurredAt !== undefined && { occurred_at: incident.occurredAt }), ...(incident.resolvedAt !== undefined && { resolved_at: incident.resolvedAt }),
     ...(incident.resolutionNotes !== undefined && { resolution_notes: incident.resolutionNotes }),
+    ...(incident.locationDetail !== undefined && { location_detail: incident.locationDetail || null }),
+    ...(incident.assessment !== undefined && { assessment: incident.assessment || null }),
+    ...(incident.sequenceOfEvents !== undefined && { sequence_of_events: incident.sequenceOfEvents || null }),
+    ...(incident.securityMeasures !== undefined && { security_measures: incident.securityMeasures || null }),
   };
 }
 
 function pettyFromRow(row: Record<string, unknown>): PettyCashEntry {
   return {
     id: String(row.id), siteId: String(row.site_id), amount: Number(row.amount), type: row.type as PettyCashEntry['type'],
-    description: String(row.description), receiptUrl: row.receipt_url ? String(row.receipt_url) : undefined, recordedBy: String(row.recorded_by),
+    description: String(row.description), purpose: (row.purpose as PettyCashEntry['purpose']) ?? 'petty', receiptUrl: row.receipt_url ? String(row.receipt_url) : undefined, recordedBy: String(row.recorded_by),
     approvedBy: row.approved_by ? String(row.approved_by) : undefined, status: row.status as PettyCashEntry['status'],
     editCount: Number(row.edit_count ?? 0), editNotes: (row.edit_notes ?? []) as PettyCashEntry['editNotes'], createdAt: String(row.created_at),
   };
@@ -513,7 +586,7 @@ function pettyFromRow(row: Record<string, unknown>): PettyCashEntry {
 function pettyToRow(entry: Partial<PettyCashEntry>) {
   return {
     ...(entry.siteId !== undefined && { site_id: entry.siteId }), ...(entry.amount !== undefined && { amount: entry.amount }),
-    ...(entry.type !== undefined && { type: entry.type }), ...(entry.description !== undefined && { description: entry.description }),
+    ...(entry.type !== undefined && { type: entry.type }), ...(entry.purpose !== undefined && { purpose: entry.purpose }), ...(entry.description !== undefined && { description: entry.description }),
     ...(entry.receiptUrl !== undefined && { receipt_url: entry.receiptUrl }), ...(entry.recordedBy !== undefined && { recorded_by: entry.recordedBy }),
     ...(entry.approvedBy !== undefined && { approved_by: entry.approvedBy }), ...(entry.status !== undefined && { status: entry.status }),
     ...(entry.editCount !== undefined && { edit_count: entry.editCount }), ...(entry.editNotes !== undefined && { edit_notes: entry.editNotes }),
@@ -538,7 +611,7 @@ function ticketToRow(ticket: Partial<SupportTicket>) {
 }
 
 export async function fetchPPMSchedules(): Promise<PPMSchedule[]> {
-  const { data, error } = await supabase.from('ppm_schedules').select('*').order('next_due_date', { ascending: true }); fail(error); return (data ?? []).map(ppmFromRow);
+  const { data, error } = await supabase.from('ppm_schedules').select('*').is('deleted_at', null).order('next_due_date', { ascending: true }); fail(error); return (data ?? []).map(ppmFromRow);
 }
 
 export function subscribePPMSchedules(callback: (schedules: PPMSchedule[]) => void): () => void {
@@ -561,15 +634,23 @@ export async function createTenant(tenant: Partial<Tenant>): Promise<void> {
   }); fail(error);
 }
 
-export async function updateTenant(tenantId: string, data: Partial<Tenant>): Promise<void> {
-  const { error } = await supabase.from('tenants').update({
+export async function updateTenant(tenantId: string, data: Partial<Tenant>): Promise<string> {
+  const { data: saved, error } = await supabase.from('tenants').update({
     ...(data.siteId !== undefined && { site_id: data.siteId }), ...(data.name !== undefined && { name: data.name }), ...(data.unit !== undefined && { unit: data.unit }),
     ...(data.units !== undefined && { units: data.units }),
     ...(data.email !== undefined && { email: data.email }), ...(data.phone !== undefined && { phone: data.phone }), ...(data.monthlyRent !== undefined && { monthly_rent: data.monthlyRent }),
     ...(data.leaseExpiry !== undefined && { lease_expiry: data.leaseExpiry }), ...(data.lastPaymentDate !== undefined && { last_payment_date: data.lastPaymentDate }), ...(data.serviceCharge !== undefined && { service_charge: data.serviceCharge }), ...(data.status !== undefined && { status: data.status }),
     ...(data.nextRentDate !== undefined && { next_rent_date: data.nextRentDate || null }), ...(data.emails !== undefined && { emails: data.emails }),
     ...(data.serviceChargeBilling !== undefined && { service_charge_billing: data.serviceChargeBilling }), ...(data.serviceChargeInvoiceDate !== undefined && { service_charge_invoice_date: data.serviceChargeInvoiceDate || null }),
-  }).eq('id', tenantId); fail(error);
+  }).eq('id', tenantId).select('id,updated_at').maybeSingle(); fail(error);
+  if (!saved?.id || !saved.updated_at) throw new Error('The tenant was not updated. Refresh and check your access before retrying.');
+  return String(saved.updated_at);
+}
+
+export async function deleteTenant(tenantId: string): Promise<void> {
+  const { error } = await supabase.from('tenants').delete().eq('id', tenantId);
+  if (error?.code === '23503') throw new Error('This tenant is assigned to stacking-plan units. Reassign or vacate those units first.');
+  fail(error);
 }
 
 export async function fetchServiceChargeInvoices(): Promise<ServiceChargeInvoice[]> {
@@ -617,18 +698,27 @@ export async function createChecklistTemplate(template: Partial<ChecklistTemplat
 }
 
 export async function updateChecklistTemplate(templateId: string, data: Partial<ChecklistTemplate>): Promise<void> {
-  const { error } = await supabase.from('checklist_templates').update({
+  const { data: updated, error } = await supabase.from('checklist_templates').update({
     ...(data.siteId !== undefined && { site_id: data.siteId }), ...(data.title !== undefined && { title: data.title }),
     ...(data.frequency !== undefined && { frequency: data.frequency }), ...(data.daysOfWeek !== undefined && { days_of_week: data.daysOfWeek }), ...(data.zones !== undefined && { zones: data.zones }),
-  }).eq('id', templateId); fail(error);
+  }).eq('id', templateId).select('id').maybeSingle();
+  fail(error);
+  if (!updated?.id) throw new Error('This checklist template could not be updated. Refresh the page and check your facility access.');
 }
 
 export async function createPPMSchedule(schedule: Partial<PPMSchedule>): Promise<void> {
   const { error } = await supabase.from('ppm_schedules').insert(ppmToRow(schedule)); fail(error);
 }
 
+export async function deletePPMSchedule(scheduleId: string): Promise<void> {
+  const { error } = await supabase.rpc('delete_ppm_schedule', { p_schedule_id: scheduleId });
+  fail(error);
+}
+
 export async function updatePPMSchedule(scheduleId: string, data: Partial<PPMSchedule>): Promise<void> {
-  const { error } = await supabase.from('ppm_schedules').update(ppmToRow(data)).eq('id', scheduleId); fail(error);
+  const { data: updated, error } = await supabase.from('ppm_schedules').update(ppmToRow(data)).eq('id', scheduleId).select('id').maybeSingle();
+  fail(error);
+  if (!updated?.id) throw new Error('This PPM schedule could not be updated. It may have been removed or your access may have changed. Refresh the page and try again.');
 }
 
 export async function fetchIncidents(): Promise<Incident[]> {
@@ -743,11 +833,11 @@ export async function saveFmReport(siteId: string, period: string, payload: Reco
 }
 
 /* ---------- GlassHouse Finance ledger ---------- */
-import type { FinAccount, FinJournalEntry, FinJournalLine, FinContact, FinItem, FinDocument, FinBudget, FinActivity, FinRecurring } from '../types';
+import type { FinAccount, FinJournalEntry, FinJournalLine, FinContact, FinItem, FinDocument, FinBudget, FinActivity, FinRecurring, BankStatement, BankStatementLine } from '../types';
 
 export async function fetchFinAccounts(): Promise<FinAccount[]> {
   const { data, error } = await supabase.from('fin_accounts').select('*').order('code'); fail(error);
-  return (data ?? []).map(r => ({ id: r.id, code: r.code, name: r.name, type: r.type, locked: r.locked }));
+  return (data ?? []).map(r => ({ id: r.id, code: r.code, name: r.name, type: r.type, parentId: r.parent_id ?? undefined, locked: r.locked }));
 }
 export function subscribeFinAccounts(cb: (v: FinAccount[]) => void): () => void {
   const refresh = async () => cb(await fetchFinAccounts()); void refresh(); return subscribe('fin_accounts', refresh);
@@ -760,7 +850,7 @@ export async function fetchFinJournal(): Promise<{ entries: FinJournalEntry[]; l
   ]);
   fail(e.error); fail(l.error);
   return {
-    entries: (e.data ?? []).map(r => ({ id: r.id, no: r.no, source: r.source, sourceId: r.source_id ?? undefined, date: r.date, ref: r.ref ?? undefined, notes: r.notes ?? undefined, status: r.status, createdBy: r.created_by, createdAt: r.created_at })),
+    entries: (e.data ?? []).map(r => ({ id: r.id, reversalOf: r.reversal_of ?? undefined, publishOn: r.publish_on ?? undefined, attachments: r.attachments ?? [], no: r.no, source: r.source, sourceId: r.source_id ?? undefined, date: r.date, ref: r.ref ?? undefined, notes: r.notes ?? undefined, status: r.status, submittedBy: r.submitted_by ?? undefined, submittedAt: r.submitted_at ?? undefined, approvedBy: r.approved_by ?? undefined, approvedAt: r.approved_at ?? undefined, approvalNote: r.approval_note ?? undefined, createdBy: r.created_by, createdAt: r.created_at })),
     lines: (l.data ?? []).map(r => ({ id: r.id, entryId: r.entry_id, accountId: r.account_id, debit: Number(r.debit), credit: Number(r.credit), memo: r.memo ?? undefined, contactId: r.contact_id ?? undefined, siteId: r.site_id ?? undefined })),
   };
 }
@@ -773,13 +863,16 @@ export function subscribeFinJournal(cb: (v: { entries: FinJournalEntry[]; lines:
 
 export async function fetchFinContacts(): Promise<FinContact[]> {
   const { data, error } = await supabase.from('fin_contacts').select('*').order('name'); fail(error);
-  return (data ?? []).map(r => ({ id: r.id, name: r.name, type: r.type, email: r.email ?? undefined, phone: r.phone ?? undefined, address: r.address ?? undefined, bankName: r.bank_name ?? undefined, bankAccountNo: r.bank_account_no ?? undefined, bankCode: r.bank_code ?? undefined }));
+  return (data ?? []).map(r => ({ id: r.id, name: r.name, type: r.type, email: r.email ?? undefined, phone: r.phone ?? undefined, address: r.address ?? undefined, bankName: r.bank_name ?? undefined, bankAccountNo: r.bank_account_no ?? undefined, bankCode: r.bank_code ?? undefined, vendorId: r.vendor_id ?? undefined }));
 }
 export function subscribeFinContacts(cb: (v: FinContact[]) => void): () => void {
   const refresh = async () => cb(await fetchFinContacts()); void refresh(); return subscribe('fin_contacts', refresh);
 }
 export async function createFinContact(c: Omit<FinContact, 'id'>): Promise<void> {
   const { error } = await supabase.from('fin_contacts').insert({ name: c.name, type: c.type, email: c.email, phone: c.phone, address: c.address, bank_name: c.bankName ?? null, bank_account_no: c.bankAccountNo ?? null, bank_code: c.bankCode ?? null }); fail(error);
+}
+export async function deleteFinContact(id: string): Promise<void> {
+  const { error } = await supabase.from('fin_contacts').delete().eq('id', id); fail(error);
 }
 export async function updateFinContact(id: string, c: Partial<FinContact>): Promise<void> {
   const { error } = await supabase.from('fin_contacts').update({ ...(c.name !== undefined && { name: c.name }), ...(c.type !== undefined && { type: c.type }), ...(c.email !== undefined && { email: c.email }), ...(c.phone !== undefined && { phone: c.phone }), ...(c.address !== undefined && { address: c.address }) }).eq('id', id); fail(error);
@@ -799,6 +892,32 @@ export async function deleteFinItem(id: string): Promise<void> {
   const { error } = await supabase.from('fin_items').delete().eq('id', id); fail(error);
 }
 
+async function fetchAllFinanceRows(table: string) {
+  const rows: Record<string, unknown>[] = [];
+  let last = '';
+  for (;;) {
+    let query = supabase.from(table).select('*').order('id').limit(500);
+    if (last) query = query.gt('id', last);
+    const { data, error } = await query; fail(error);
+    if (!data?.length) break;
+    rows.push(...data);
+    last = String(data[data.length - 1].id);
+  }
+  return rows.map(row => Object.fromEntries(Object.entries(row).map(([key,value]) => [key.replace(/_([a-z])/g, (_,c: string)=>c.toUpperCase()), ['debit','credit','total','paid','price'].includes(key) ? Number(value) : value])));
+}
+export async function fetchAccountingAuditData(): Promise<import('./accountingAudit').AuditData> {
+  const [accounts,entries,lines,documents,activity,sites] = await Promise.all(['fin_accounts','fin_journal_entries','fin_journal_lines','fin_documents','fin_activity','sites'].map(fetchAllFinanceRows));
+  return { accounts, entries, lines, documents, activity, sites } as unknown as import('./accountingAudit').AuditData;
+}
+export async function fetchFinanceImportContext(): Promise<import('./financeImportPreflight').ImportContext> {
+  const [[accounts,contacts,items,entries,sites],lock] = await Promise.all([
+    Promise.all(['fin_accounts','fin_contacts','fin_items','fin_journal_entries','sites'].map(fetchAllFinanceRows)),
+    supabase.rpc('fin_section_locked_until',{p_section:'accounts'}),
+  ]);
+  fail(lock.error);
+  return {accounts,contacts,items,entries,sites,lockedUntil:lock.data??undefined} as unknown as import('./financeImportPreflight').ImportContext;
+}
+
 export async function fetchFinDocuments(kind?: string): Promise<FinDocument[]> {
   let q = supabase.from('fin_documents').select('*').order('date', { ascending: false });
   if (kind) q = q.eq('kind', kind);
@@ -807,6 +926,48 @@ export async function fetchFinDocuments(kind?: string): Promise<FinDocument[]> {
 }
 export function subscribeFinDocuments(cb: (v: FinDocument[]) => void): () => void {
   const refresh = async () => cb(await fetchFinDocuments()); void refresh(); return subscribe('fin_documents', refresh);
+}
+
+export async function fetchBankStatements(): Promise<BankStatement[]> {
+  const { data, error } = await supabase.from('bank_statements').select('*').order('created_at', { ascending: false });
+  fail(error);
+  return (data ?? []).map(r => ({ id: r.id, bankAccountId: r.bank_account_id, filename: r.filename, importedBy: r.imported_by, createdAt: r.created_at }));
+}
+export function subscribeBankStatements(cb: (v: BankStatement[]) => void): () => void {
+  const refresh = async () => cb(await fetchBankStatements()); void refresh(); return subscribe('bank_statements', refresh);
+}
+export async function fetchBankStatementLines(): Promise<BankStatementLine[]> {
+  const { data, error } = await supabase.from('bank_statement_lines').select('*').order('line_date', { ascending: false });
+  fail(error);
+  return (data ?? []).map(r => ({ id: r.id, statementId: r.statement_id, bankAccountId: r.bank_account_id, lineDate: r.line_date, description: r.description, reference: r.reference, amount: Number(r.amount), status: r.status, matchedLineId: r.matched_line_id ?? undefined, note: r.note ?? '', resolvedBy: r.resolved_by ?? undefined, resolvedAt: r.resolved_at ?? undefined, createdAt: r.created_at }));
+}
+export function subscribeBankStatementLines(cb: (v: BankStatementLine[]) => void): () => void {
+  const refresh = async () => cb(await fetchBankStatementLines()); void refresh(); return subscribe('bank_statement_lines', refresh);
+}
+export interface ParsedStatementLine { date: string; description: string; reference: string; amount: number }
+export async function importBankStatement(bankAccountId: string, filename: string, lines: ParsedStatementLine[]): Promise<{ statementId: string; inserted: number; skipped: number }> {
+  const { data, error } = await supabase.rpc('import_bank_statement', { p_bank_account_id: bankAccountId, p_filename: filename, p_lines: lines });
+  fail(error);
+  return { statementId: data.statement_id as string, inserted: Number(data.inserted), skipped: Number(data.skipped) };
+}
+export async function matchBankStatementLine(lineId: string, journalLineId: string): Promise<void> {
+  fail((await supabase.rpc('match_bank_statement_line', { p_line_id: lineId, p_journal_line_id: journalLineId })).error);
+}
+export async function resolveBankStatementLine(lineId: string, status: 'unmatched' | 'unreconciled' | 'ignored', note = ''): Promise<void> {
+  fail((await supabase.rpc('resolve_bank_statement_line', { p_line_id: lineId, p_status: status, p_note: note })).error);
+}
+export async function notifyStaleFinanceApprovals(): Promise<void> {
+  await supabase.rpc('notify_stale_finance_approvals');
+}
+export async function queuePaymentNotification(docNo: string): Promise<string> {
+  const { data, error } = await supabase.rpc('queue_payment_notification', { p_doc_no: docNo });
+  fail(error);
+  return String(data ?? '');
+}
+export async function queueTenantBillingEmail(tenantId: string, kind: 'rent' | 'service_charge', period: string, dueDate?: string): Promise<string> {
+  const { data, error } = await supabase.rpc('queue_tenant_billing_email', { p_tenant_id: tenantId, p_kind: kind, p_period: period, p_due_date: dueDate || null });
+  fail(error);
+  return String(data ?? '');
 }
 
 const rowToRecurring = (r: Record<string, unknown>): FinRecurring => ({
@@ -820,6 +981,38 @@ const rowToRecurring = (r: Record<string, unknown>): FinRecurring => ({
   endDate: (r.end_date as string) ?? undefined, memo: (r.memo as string) ?? undefined,
   active: Boolean(r.active), createdBy: r.created_by as string,
 });
+export async function recordLinkedDocument(request:string,record:Record<string,unknown>):Promise<void>{
+  const {error}=await supabase.rpc('record_fin_linked_document',{p_request:request,p_record:record});fail(error);
+}
+export async function fetchDocumentMigrationWorkspace(): Promise<import('./documentMigration').DocumentMigrationWorkspace> {
+  const [accounts,contacts,sites,history,count]=await Promise.all([
+    fetchAllFinanceRows('fin_accounts'),fetchAllFinanceRows('fin_contacts'),fetchAllFinanceRows('sites'),
+    supabase.from('fin_document_import_batches').select('id,source_book,cutoff,created_at,result').order('created_at',{ascending:false}).limit(20),
+    supabase.from('fin_journal_entries').select('id',{head:true,count:'exact'}).eq('status','published'),
+  ]);fail(history.error);fail(count.error);
+  return {accounts,contacts,sites,postedJournalCount:count.count??0,batches:(history.data??[]).map(r=>({id:r.id,sourceBook:r.source_book,cutoff:r.cutoff,createdAt:r.created_at,result:r.result}))} as unknown as import('./documentMigration').DocumentMigrationWorkspace;
+}
+export async function previewDocumentMigration(batch:string,book:string,cutoff:string,records:import('./documentMigration').MigrationRecord[]):Promise<import('./documentMigration').MigrationPlan>{
+  const {data,error}=await supabase.rpc('preview_fin_document_migration',{p_batch:batch,p_book:book,p_cutoff:cutoff,p_records:records});fail(error);return data as unknown as import('./documentMigration').MigrationPlan;
+}
+export async function commitDocumentMigration(batch:string,book:string,cutoff:string,records:import('./documentMigration').MigrationRecord[]):Promise<import('./documentMigration').DocumentMigrationResult>{
+  const {data,error}=await supabase.rpc('commit_fin_document_migration',{p_batch:batch,p_book:book,p_cutoff:cutoff,p_records:records});fail(error);
+  if(!data?.batchId)throw new Error('No confirmed batch receipt. Retry the same batch ID.');return data as unknown as import('./documentMigration').DocumentMigrationResult;
+}
+export async function fetchRecurringJournalWorkspace(): Promise<import('../types').RecurringJournalWorkspace> {
+  const [templates,accounts,contacts,sites,runs] = await Promise.all([
+    fetchAllFinanceRows('fin_recurring_journals'),fetchAllFinanceRows('fin_accounts'),fetchAllFinanceRows('fin_contacts'),fetchAllFinanceRows('sites'),
+    supabase.from('fin_recurring_journal_runs').select('id,template_id,due_date,entry_id,created_at').order('created_at',{ascending:false}).limit(100),
+  ]);
+  fail(runs.error);
+  return {templates,accounts,contacts,sites,runs:(runs.data??[]).map(r=>({id:r.id,templateId:r.template_id,dueDate:r.due_date,entryId:r.entry_id,createdAt:r.created_at}))} as unknown as import('../types').RecurringJournalWorkspace;
+}
+export async function saveRecurringJournal(template: import('../types').RecurringManualJournal): Promise<void> {
+  const {error}=await supabase.rpc('save_fin_recurring_journal',{p_id:template.id,p_version:template.version,p_template:template});fail(error);
+}
+export async function generateRecurringJournals(): Promise<number> {
+  const {data,error}=await supabase.rpc('run_due_recurring_journals');fail(error);return Number(data??0);
+}
 export async function fetchFinRecurring(): Promise<FinRecurring[]> {
   const { data, error } = await supabase.from('fin_recurring').select('*').order('next_run'); fail(error);
   return (data ?? []).map(rowToRecurring);
@@ -913,6 +1106,31 @@ export async function publishFinJournalEntry(id: string): Promise<void> {
   const { error } = await supabase.rpc('publish_fin_journal', { p_id: id }); fail(error);
 }
 
+// accountant submits a draft journal for CFO approval.
+export async function submitFinJournalForApproval(id: string): Promise<void> {
+  const { error } = await supabase.rpc('submit_fin_journal', { p_id: id }); fail(error);
+}
+
+// CFO/admin approves a pending journal (publishes it and releases its document).
+export async function approveFinJournal(id: string): Promise<void> {
+  const { error } = await supabase.rpc('approve_fin_journal', { p_id: id }); fail(error);
+}
+
+// CFO/admin returns a pending journal to draft with a reason.
+export async function rejectFinJournal(id: string, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('reject_fin_journal', { p_id: id, p_reason: reason }); fail(error);
+}
+
+// Admin/CFO assigns accountant vs cfo level to a finance profile.
+export async function setFinanceLevel(profileId: string, level: 'accountant' | 'cfo'): Promise<void> {
+  const { error } = await supabase.rpc('set_finance_level', { p_profile_id: profileId, p_level: level }); fail(error);
+}
+
+// CFO restricts which ledger sections an accountant sees; null restores full access.
+export async function setFinanceModules(profileId: string, modules: string[] | null): Promise<void> {
+  const { error } = await supabase.rpc('set_finance_modules', { p_profile_id: profileId, p_modules: modules }); fail(error);
+}
+
 // Void a standalone journal entry (manual journal / FX) that isn't tied to a document.
 export async function voidFinJournalEntry(id: string): Promise<void> {
   const { error } = await supabase.rpc('void_fin_journal', { p_id: id }); fail(error);
@@ -929,8 +1147,81 @@ export async function closeFinancePeriod(until: string): Promise<string> {
   return String(data);
 }
 
-export async function upsertFinAccount(a: { code: string; name: string; type: string }): Promise<void> {
-  const { error } = await supabase.from('fin_accounts').upsert({ code: a.code, name: a.name, type: a.type }, { onConflict: 'code' }); fail(error);
+export async function upsertFinAccount(a: { code: string; name: string; type: string; parentId?: string | null }): Promise<string> {
+  const existing = await supabase.from('fin_accounts').select('id').eq('code', a.code).maybeSingle(); fail(existing.error);
+  if (existing.data) {
+    const { error } = await supabase.from('fin_accounts').update({ name: a.name, type: a.type, ...(a.parentId !== undefined ? { parent_id: a.parentId } : {}) }).eq('id', existing.data.id); fail(error);
+    return String(existing.data.id);
+  }
+  const { data, error } = await supabase.from('fin_accounts').insert({ id: `acc_${a.code}`, code: a.code, name: a.name, type: a.type, ...(a.parentId !== undefined ? { parent_id: a.parentId } : {}) }).select('id').single(); fail(error);
+  return String(data!.id);
+}
+
+export async function updateFinAccount(id: string, a: { code: string; name: string; type: string; parentId?: string | null }): Promise<void> {
+  const { error } = await supabase.from('fin_accounts').update({ code: a.code, name: a.name, type: a.type, parent_id: a.parentId ?? null }).eq('id', id); fail(error);
+}
+
+export async function deleteFinAccount(id: string): Promise<void> {
+  const [lines, children, items] = await Promise.all([
+    supabase.from('fin_journal_lines').select('id', { count: 'exact', head: true }).eq('account_id', id),
+    supabase.from('fin_accounts').select('code', { count: 'exact', head: true }).eq('parent_id', id),
+    supabase.from('fin_items').select('id', { count: 'exact', head: true }).eq('account_id', id),
+  ]);
+  fail(lines.error); fail(children.error); fail(items.error);
+  if (lines.count) throw new Error(`Cannot delete: ${lines.count} journal line(s) post to this account. Reclassify them first (Locking → bulk update), then delete.`);
+  if (children.count) throw new Error('Cannot delete: this account has sub-accounts. Reassign or delete them first.');
+  if (items.count) throw new Error(`Cannot delete: ${items.count} item(s) use this account. Reassign them first.`);
+  const { error } = await supabase.from('fin_accounts').delete().eq('id', id); fail(error);
+}
+
+export async function saveManualJournal(meta: { no: string; source: 'journal' | 'fx'; date: string; ref?: string; notes?: string; status: string; siteId?: string; reverseDate?: string; deferReversal?: boolean; attachments?: { name: string; path: string }[] }, lines: PostLine[]): Promise<string> {
+  const { data, error } = await supabase.rpc('save_manual_journal', { p_meta: meta, p_lines: lines }); fail(error);
+  return String(data);
+}
+
+export async function reverseManualJournal(id: string, date: string, defer = true): Promise<void> {
+  const { error } = await supabase.rpc('reverse_manual_journal', { p_id: id, p_date: date, p_defer: defer }); fail(error);
+}
+
+export async function clearFinanceData(sections: string[], docKinds?: string[]): Promise<void> {
+  const { error } = await supabase.rpc('clear_finance_data', { p_sections: sections, p_doc_kinds: docKinds ?? null }); fail(error);
+}
+
+/* ---------- ICT storage monitor ---------- */
+export interface SystemUsage {
+  plan: 'free' | 'pro';
+  db_bytes: number; db_limit_bytes: number;
+  file_bytes: number; file_limit_bytes: number; file_count: number;
+  buckets: { bucket: string; files: number; bytes: number }[];
+  tables: { table: string; rows: number; bytes: number }[];
+  measured_at: string;
+}
+
+export async function fetchSystemUsage(): Promise<SystemUsage> {
+  const { data, error } = await supabase.rpc('get_system_usage'); fail(error);
+  return data as SystemUsage;
+}
+
+export async function setSystemUsagePlan(plan: 'free' | 'pro'): Promise<void> {
+  const { error } = await supabase.rpc('set_system_usage_plan', { p_plan: plan }); fail(error);
+}
+
+export async function uploadJournalEvidence(file: File): Promise<{ name: string; path: string }> {
+  if (file.size > 10 * 1024 * 1024 || !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Choose a PDF, JPG, PNG or WebP file under 10 MB.');
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error('Sign in to upload evidence.');
+  const path = `${user.id}/${crypto.randomUUID()}`;
+  const { error } = await supabase.storage.from('journal-evidence').upload(path, file, { contentType: file.type }); fail(error);
+  return { name: file.name, path };
+}
+
+export async function attachJournalEvidence(id: string, evidence: { name: string; path: string }): Promise<void> {
+  const { error } = await supabase.rpc('attach_journal_evidence', { p_id: id, p_name: evidence.name, p_path: evidence.path }); fail(error);
+}
+
+export async function openJournalEvidence(path: string): Promise<void> {
+  const { data, error } = await supabase.storage.from('journal-evidence').createSignedUrl(path, 300); fail(error);
+  window.open(data!.signedUrl, '_blank', 'noopener,noreferrer');
 }
 
 export async function reclassifyFinLines(fromAccountId: string, toAccountId: string): Promise<void> {

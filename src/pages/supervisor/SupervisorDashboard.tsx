@@ -1,21 +1,44 @@
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle, XCircle, Clock, AlertTriangle, Activity } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { StatusBadge, PriorityBadge } from '../../components/shared/Badges';
 import BudgetWidget from '../../components/shared/BudgetWidget';
-import { formatCurrency, getSlaStatus } from '../../utils/helpers';
+import { formatCurrency, getSlaStatus, getUserSiteIds } from '../../utils/helpers';
+import { useSiteBudgets } from '../../lib/facilityFinance';
+import { daysUntil, supervisedPPMSchedules } from '../../lib/ppmMonitoring';
 
 export default function SupervisorDashboard() {
   const navigate = useNavigate();
-  const { currentUser, requests, sites, getBudgetSummaries } = useStore();
+  const { currentUser, requests, sites, getBudgetSummaries, ppmSchedules, facilityVendorSLAs, vendors, users } = useStore();
 
   const pendingAction = requests.filter(r => r.status === 'PO_GENERATED' || r.status === 'SUPERVISOR_APPROVAL');
   const approved = requests.filter(r => ['PAYMENT_PENDING', 'PAID', 'CLOSED'].includes(r.status));
   const rejected = requests.filter(r => r.status === 'REJECTED');
   const budgetWarnings = requests.filter(r => r.isBudgetWarning && !['PAID', 'CLOSED'].includes(r.status));
   const budgets = getBudgetSummaries();
+  const siteBudgets = useSiteBudgets();
 
   const totalApprovedValue = approved.reduce((s, r) => s + (r.invoiceAmount ?? 0), 0);
+
+  // Upcoming events across all facilities the supervisor covers (global if unassigned)
+  const events = useMemo(() => {
+    const assignedSiteIds = currentUser ? getUserSiteIds(currentUser, users) : [];
+    const inScope = (siteId: string) => assignedSiteIds.length === 0 || assignedSiteIds.includes(siteId);
+    const siteName = (siteId: string) => sites.find(s => s.id === siteId)?.name ?? siteId;
+    const upcomingPpm = supervisedPPMSchedules(ppmSchedules, currentUser ?? null, users)
+      .filter(p => p.nextDueDate && p.status !== 'completed')
+      .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate));
+    const expiringSlas = facilityVendorSLAs.filter(sla => {
+      if (!inScope(sla.siteId) || !sla.expiryDate) return false;
+      const days = daysUntil(sla.expiryDate);
+      return days >= 0 && days <= 60;
+    });
+    return [
+      ...upcomingPpm.map(p => ({ date: p.nextDueDate, name: p.title, meta: `${siteName(p.siteId)} · ${vendors.find(v => v.id === p.vendorId)?.name ?? 'Scheduled task'}`, badge: 'PPM', cls: 'b-info' })),
+      ...expiringSlas.map(s => ({ date: s.expiryDate!, name: `${vendors.find(v => v.id === s.vendorId)?.name ?? 'Vendor'} agreement renewal`, meta: `${siteName(s.siteId)} · ${s.category} contract`, badge: 'Agreement', cls: 'b-warn' })),
+    ].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 6);
+  }, [currentUser, users, sites, ppmSchedules, facilityVendorSLAs, vendors]);
 
   return (
     <div className="space-y-6">
@@ -38,7 +61,7 @@ export default function SupervisorDashboard() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-4 gap-4">
         <div className="stat-card">
           <div className="flex items-start justify-between mb-3">
             <div className="w-9 h-9 rounded-xl bg-amber-50 flex items-center justify-center">
@@ -126,13 +149,40 @@ export default function SupervisorDashboard() {
         </div>
 
         <div className="space-y-4">
+          <div className="card" style={{ padding: '14px 15px' }}>
+            <div className="card-hd">
+              <div><div className="card-title">Upcoming events</div><div className="card-sub">PPM &amp; renewals across your facilities</div></div>
+              <button onClick={() => navigate('/supervisor/ppm')} className="btn-ghost text-xs text-brand-600 font-bold">Registry</button>
+            </div>
+            {events.map(ev => {
+              const d = new Date(ev.date);
+              return (
+                <div className="event-row" key={`${ev.name}-${ev.date}`}>
+                  <div className="event-date">
+                    <div className="day">{d.getDate()}</div>
+                    <div className="mon">{d.toLocaleDateString('en-NG', { month: 'short' })}</div>
+                  </div>
+                  <div className="event-info">
+                    <div className="event-name">{ev.name}</div>
+                    <div className="event-meta">{ev.meta}</div>
+                  </div>
+                  <span className={`badge ${ev.cls}`}>{ev.badge}</span>
+                </div>
+              );
+            })}
+            {events.length === 0 && <p className="text-xs" style={{ color: 'var(--gh-muted)', padding: '8px 0' }}>No upcoming events scheduled.</p>}
+          </div>
           <div className="flex items-center justify-between">
             <h2 className="section-title">Site Budget Health</h2>
             <button onClick={() => navigate('/supervisor/sites')} className="btn-ghost text-xs text-brand-600 font-bold">Manage</button>
           </div>
-          {budgets.map(b => (
-            <BudgetWidget key={b.siteId} budget={b.monthlyBudget} spent={b.spent} remaining={b.remaining} utilizationPct={b.utilizationPct} compact />
-          ))}
+          {budgets.map(b => {
+            const fb = siteBudgets.get(b.siteId);
+            const budget = fb?.annual ?? b.monthlyBudget;
+            const spent = fb?.yearSpend ?? b.spent;
+            const utilizationPct = budget > 0 ? Math.round((spent / budget) * 100) : 0;
+            return <BudgetWidget key={b.siteId} name={b.siteName} budget={budget} spent={spent} remaining={budget - spent} utilizationPct={utilizationPct} compact />;
+          })}
         </div>
       </div>
     </div>

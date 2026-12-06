@@ -1,0 +1,22 @@
+const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const ts=require('typescript');
+function load(name){const exports={};const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/lib',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;new Function('require','exports',code)(id=>id.startsWith('./')?load(id.slice(2)):require(id),exports);return exports;}
+const {autoMapDocument,buildDocumentMigration,emptyMigrationDefaults}=load('documentMigration');const {parseFinanceCsv}=load('financeWorkbook');
+const context={accounts:[{id:'income',code:'0400',name:'Income'},{id:'expense',code:'0600',name:'Expenses'}],contacts:[{id:'c',name:'Customer',type:'customer'},{id:'v',name:'Vendor',type:'vendor'}],sites:[]};
+const defaults={...emptyMigrationDefaults,ar:'ar',ap:'ap',bank:'bank',whtIn:'wht_r',whtOut:'wht_p'};const options={dateFormat:'iso',decimal:'dot'};
+const dataset=(kind,headers,rows)=>({id:'file-'+kind,name:kind+'.csv',kind,action:'new',headers,rows,map:autoMapDocument(kind,headers),fillDown:false,paymentMeaning:'gross',allocationMeaning:'gross',paidMeaning:'gross'});
+const invoice=dataset('invoice',['InvoiceNumber','InvoiceDate','CustomerName','Total','AccountCode','NetLineAmount','AmountPaid','Balance','ProjectTag'],[['I-001','2000-11-01','Customer','100000','0400','100000','40000','60000','Custom project']]);
+let result=buildDocumentMigration([invoice],context,defaults,options);
+assert.equal(result.issues.filter(i=>i.level==='error').length,0);assert.equal(result.records[0].expectedCredits,0);assert.equal(result.records[0].lines[0].accountId,'income');assert.equal(result.records[0].sourceData.rows[0].values[8],'Custom project');
+assert.ok(result.issues.some(i=>/source metadata/.test(i.message)));
+const payment=dataset('receipt',['Payment Number','Payment Date','Customer Name','Payment Total','Withholding Tax','Invoice Number','Amount Applied'],[['R-001','2000-11-01','Customer','38000','2000','I-001','38000']]);
+payment.paymentMeaning='cash';payment.allocationMeaning='cash';result=buildDocumentMigration([payment],context,defaults,options);
+assert.equal(result.issues.filter(i=>i.level==='error').length,0);assert.equal(result.records[0].total,40000);assert.equal(result.records[0].allocations[0].amount,40000);assert.equal(result.records[0].allocations[0].wht,2000);
+const currency={...invoice,headers:[...invoice.headers,'Currency Code'],rows:[...invoice.rows.map(r=>[...r,'USD'])],map:{...invoice.map,currency:9}};
+assert.ok(buildDocumentMigration([currency],context,defaults,options).issues.some(i=>/Foreign currency/.test(i.message)));
+assert.ok(buildDocumentMigration([{...currency,map:{...currency.map,currency:-1}}],context,defaults,options).issues.some(i=>/dedicated mapping/.test(i.message)));
+const negative={...invoice,rows:[invoice.rows[0].map((x,i)=>i===5?'-100000':x)]};assert.ok(buildDocumentMigration([negative],context,defaults,options).issues.some(i=>/Invalid amount/.test(i.message)));
+const grouped={...invoice,fillDown:true,rows:[invoice.rows[0],['I-001','','','','0400','1000','','','Second line']]};result=buildDocumentMigration([grouped],context,defaults,options);assert.equal(result.issues.filter(i=>i.level==='error').length,0);assert.equal(result.records[0].lines.length,2);assert.equal(grouped.rows[1][1],'');
+const dmy={...invoice,rows:[invoice.rows[0].map((x,i)=>i===1?'04/11/2000':x)]};assert.equal(buildDocumentMigration([dmy],context,defaults,{...options,dateFormat:'dmy'}).records[0].date,'2000-11-04');
+assert.ok(buildDocumentMigration([invoice],{...context,contacts:[...context.contacts,{id:'c2',name:'customer',type:'customer'}]},defaults,options).issues.some(i=>/unique exact/.test(i.message)));
+assert.deepEqual(parseFinanceCsv('A,B\r\n"0010","a,b"\r\n"line\nvalue","a""b"'),{headers:['A','B'],rows:[['0010','a,b'],['line\nvalue','a"b']]});assert.throws(()=>parseFinanceCsv('A,B\n"bad"oops,1'),/Unexpected/);
+console.log('PASS: document export mapping, source metadata, exact account/contact matching, NGN checks, gross/net WHT handling, explicit fill-down, date formats and strict CSV parsing. Synthetic fixtures only.');

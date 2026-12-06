@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { AlertTriangle, Plus, Pencil, Trash2 } from 'lucide-react';
 import { useStore, reportSaveError } from '../../store/useStore';
 import { formatDate, vendorLabel } from '../../utils/helpers';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 function daysUntil(date: string) {
   if (!date) return null;
@@ -80,7 +81,7 @@ export default function FMSLA() {
   };
 
   const remove = async (id: string) => {
-    if (!confirm('Delete this SLA?')) return;
+    if (!confirm('Delete this service level agreement?')) return;
     await deleteFacilityVendorSLA(id);
   };
 
@@ -89,24 +90,24 @@ export default function FMSLA() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="page-title">Service level agreements — {site?.name ?? '…'}</h1>
-          <p className="page-subtitle">Active vendor SLAs covering this facility</p>
+          <p className="page-subtitle">Active vendor service level agreements covering this facility</p>
         </div>
-        <button className="btn-acc" onClick={() => { resetForm(); setShowForm(value => !value); }}><Plus size={13} /> Add SLA</button>
+        <button className="btn-acc" onClick={() => { resetForm(); setShowForm(value => !value); }}><Plus size={13} /> Add agreement</button>
       </div>
 
       {showForm && (
         <form onSubmit={submit} className="card p-5 space-y-4">
-          <h2 className="section-title">{editing ? 'Edit SLA' : 'Add SLA'}</h2>
+          <h2 className="section-title">{editing ? 'Edit agreement' : 'Add agreement'}</h2>
           <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-            <div className="form-group"><label className="label">Vendor</label><select className="select" value={form.vendorId} onChange={e => setForm(f => ({ ...f, vendorId: e.target.value }))} required disabled={Boolean(editing)}><option value="">Select vendor…</option>{vendors.map(vendor => <option key={vendor.id} value={vendor.id}>{vendorLabel(vendor)}{vendor.category ? ` — ${vendor.category}` : ''}</option>)}</select></div>
-            <div className="form-group"><label className="label">Service category</label><select className="select" value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} required><option value="">Select category…</option>{SLA_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
+            <div className="form-group"><label className="label">Vendor</label><SearchableSelect className="select" value={form.vendorId} onChange={e => setForm(f => ({ ...f, vendorId: e.target.value }))} required disabled={Boolean(editing)}><option value="">Select vendor…</option>{vendors.map(vendor => <option key={vendor.id} value={vendor.id}>{vendorLabel(vendor)}{vendor.category ? ` — ${vendor.category}` : ''}</option>)}</SearchableSelect></div>
+            <div className="form-group"><label className="label">Service category</label><SearchableSelect className="select" value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} required><option value="">Select category…</option>{SLA_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</SearchableSelect></div>
             <div className="form-group"><label className="label">Start date</label><input className="input" type="date" value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Expiry date</label><input className="input" type="date" value={form.expiryDate} onChange={e => setForm(f => ({ ...f, expiryDate: e.target.value }))} /></div>
-            <div className="form-group"><label className="label">Response SLA (hours)</label><input className="input" type="number" min={1} value={form.responseSlaHours} onChange={e => setForm(f => ({ ...f, responseSlaHours: e.target.value }))} required /></div>
-            <div className="form-group"><label className="label">Billing</label><select className="select" value={form.paymentModel} onChange={e => setForm(f => ({ ...f, paymentModel: e.target.value as 'prepaid' | 'per_service' }))}><option value="per_service">Pay per service</option><option value="prepaid">Annual — prepaid</option></select><p className="text-[11px] text-slate-400 mt-1">Prepaid: PPM visits raise a work order straight to the vendor — no payment request needed.</p></div>
+            <div className="form-group"><label className="label">Response time (hours)</label><input className="input" type="number" min={1} value={form.responseSlaHours} onChange={e => setForm(f => ({ ...f, responseSlaHours: e.target.value }))} required /></div>
+            <div className="form-group"><label className="label">Billing</label><SearchableSelect className="select" value={form.paymentModel} onChange={e => setForm(f => ({ ...f, paymentModel: e.target.value as 'prepaid' | 'per_service' }))}><option value="per_service">Pay per service</option><option value="prepaid">Annual — prepaid</option></SearchableSelect><p className="text-[11px] text-slate-400 mt-1">Prepaid: PPM visits raise a work order straight to the vendor — no payment request needed.</p></div>
             {form.category === 'Other' && <div className="form-group md:col-span-5"><label className="label">Custom service category</label><input className="input" value={form.customCategory} onChange={e => setForm(f => ({ ...f, customCategory: e.target.value }))} placeholder="Enter category name" required /></div>}
           </div>
-          <div className="flex gap-2"><button type="button" className="btn-ghost" onClick={() => { resetForm(); setShowForm(false); }}>Cancel</button><button className="btn-acc" disabled={saving}>{saving ? 'Saving…' : editing ? 'Update SLA' : 'Save SLA'}</button></div>
+          <div className="flex gap-2"><button type="button" className="btn-ghost" onClick={() => { resetForm(); setShowForm(false); }}>Cancel</button><button className="btn-acc" disabled={saving}>{saving ? 'Saving…' : editing ? 'Update agreement' : 'Save agreement'}</button></div>
         </form>
       )}
 
@@ -115,7 +116,7 @@ export default function FMSLA() {
           <AlertTriangle size={15} className="text-amber-600 flex-shrink-0 mt-0.5" />
           <div className="text-sm text-amber-800">
             {expiring.map(s => (
-              <p key={s.id}><strong>{s.vendor?.name ?? 'Vendor'}</strong> SLA expires in {s.daysLeft} day{s.daysLeft === 1 ? '' : 's'}</p>
+              <p key={s.id}><strong>{s.vendor?.name ?? 'Vendor'}</strong> service level agreement expires in {s.daysLeft} day{s.daysLeft === 1 ? '' : 's'}</p>
             ))}
           </div>
         </div>
@@ -123,7 +124,7 @@ export default function FMSLA() {
 
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm min-w-[900px]">
             <thead>
               <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
                 <th className="px-4 py-3 font-semibold">Vendor</th>
@@ -131,7 +132,7 @@ export default function FMSLA() {
                 <th className="px-4 py-3 font-semibold">Start date</th>
                 <th className="px-4 py-3 font-semibold">Expiry date</th>
                 <th className="px-4 py-3 font-semibold">Days left</th>
-                <th className="px-4 py-3 font-semibold">Response SLA</th>
+                <th className="px-4 py-3 font-semibold">Response (hrs)</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold"></th>
               </tr>
@@ -172,7 +173,7 @@ export default function FMSLA() {
                 </tr>
               ))}
               {siteSlas.length === 0 && (
-                <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-400">No SLAs registered — add one for a vendor covering this facility</td></tr>
+                <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-400">No service level agreements registered — add one for a vendor covering this facility</td></tr>
               )}
             </tbody>
           </table>

@@ -3,7 +3,7 @@ import {
   Package, DollarSign, Settings, BarChart3, Building2,
   BookOpen, ShieldCheck, FileText, Store, Users,
   AlertTriangle, Calendar, Wrench, UserPlus, ClipboardEdit, ClipboardCheck, Wallet,
-  TrendingUp, TrendingDown, Clock, Landmark, BookMarked, Activity, Upload,
+  TrendingUp, TrendingDown, Clock, Landmark, BookMarked, Activity, Files, Headphones, Database,
 } from 'lucide-react';
 import type { UserRole } from '../../types';
 
@@ -21,10 +21,11 @@ const FM_NAV: NavSection[] = [
   ]},
   { section: 'Site', items: [
     { label: 'Assets', path: '/fm/assets', icon: <Package size={15} /> },
-    { label: 'SLA', path: '/fm/sla', icon: <FileText size={15} /> },
+    { label: 'Service level agreements', path: '/fm/sla', icon: <FileText size={15} /> },
     { label: 'Incidents', path: '/fm/incidents', icon: <AlertTriangle size={15} /> },
     { label: 'Checklists', path: '/fm/checklists', icon: <CheckSquare size={15} /> },
     { label: 'Technicians', path: '/fm/technicians', icon: <Wrench size={15} /> },
+    { label: 'Forms & templates', path: '/forms', icon: <Files size={15} /> },
   ]},
   { section: 'Finance', items: [
     { label: 'Petty cash', path: '/fm/petty-cash', icon: <DollarSign size={15} /> },
@@ -39,8 +40,9 @@ const PROCUREMENT_NAV: NavSection[] = [
   ]},
   { section: 'Management', items: [
     { label: 'Vendors', path: '/procurement/vendor-onboarding', icon: <UserPlus size={15} /> },
-    { label: 'SLA scorecard', path: '/procurement/scorecard', icon: <BarChart3 size={15} /> },
+    { label: 'Service level scorecard', path: '/procurement/scorecard', icon: <BarChart3 size={15} /> },
     { label: 'Purchase orders', path: '/procurement/pos', icon: <FileText size={15} /> },
+    { label: 'Forms & templates', path: '/forms', icon: <Files size={15} /> },
   ]},
 ];
 
@@ -48,40 +50,49 @@ const SUPERVISOR_NAV: NavSection[] = [
   { section: 'Workspace', items: [
     { label: 'Dashboard', path: '/supervisor', icon: <LayoutDashboard size={15} /> },
     { label: 'Approval queue', path: '/supervisor/approvals', icon: <ShieldCheck size={15} /> },
+    { label: 'Incident reports', path: '/supervisor/incidents', icon: <AlertTriangle size={15} /> },
   ]},
   { section: 'Configuration', items: [
     { label: 'Site rules', path: '/supervisor/sites', icon: <Settings size={15} /> },
     { label: 'PPM registry', path: '/supervisor/ppm', icon: <Calendar size={15} /> },
     { label: 'Facilities', path: '/supervisor/facilities', icon: <Building2 size={15} /> },
     { label: 'People', path: '/supervisor/people', icon: <Users size={15} /> },
-    { label: 'Technicians', path: '/supervisor/technicians', icon: <Wrench size={15} /> },
+    { label: 'Checklist compliance', path: '/supervisor/checklist-compliance', icon: <CheckSquare size={15} /> },
     { label: 'Checklist builder', path: '/supervisor/checklist-builder', icon: <ClipboardEdit size={15} /> },
   ]},
 ];
 
 const FINANCE_NAV: NavSection[] = [
+  { section: 'Budget', items: [
+    { label: 'Facility budgets', path: '/finance', icon: <LayoutDashboard size={15} /> },
+    { label: 'Company budget', path: '/finance/company-budget', icon: <Wallet size={15} /> },
+  ]},
   { section: 'Facility finance', items: [
-    { label: 'Budgets & categories', path: '/finance', icon: <LayoutDashboard size={15} /> },
     { label: 'Payment queue', path: '/finance/payments', icon: <DollarSign size={15} /> },
     { label: 'Paid requests & receipts', path: '/finance/receipts', icon: <FileText size={15} /> },
   ]},
   { section: 'Operations', items: [
+    { label: 'Vendors', path: '/finance/vendors', icon: <Store size={15} /> },
+    { label: 'Administrative requests', path: '/finance/administrative-requests', icon: <ClipboardList size={15} /> },
     { label: 'Petty cash', path: '/finance/petty-cash', icon: <Wallet size={15} /> },
     { label: 'Treasury ledger', path: '/finance/treasury', icon: <BookOpen size={15} /> },
     { label: 'Reconciliation', path: '/finance/recon', icon: <CheckSquare size={15} /> },
+    { label: 'Team access', path: '/finance/team-access', icon: <ShieldCheck size={15} /> },
   ]},
 ];
 
 export const FINANCE_ADVANCED_NAV: NavSection[] = [
-  { section: 'Facility finance', items: [
-    { label: '← Budgets & categories', path: '/finance', icon: <LayoutDashboard size={15} /> },
+  { section: 'Budget', items: [
+    { label: '← Facility budgets', path: '/finance', icon: <LayoutDashboard size={15} /> },
+    { label: 'Company budget', path: '/finance/company-budget', icon: <Wallet size={15} /> },
+    { label: 'Budget vs actual', path: '/finance/ledger/reports/budget', icon: <BarChart3 size={15} /> },
   ]},
   { section: 'Accounting', items: [
     { label: 'Home', path: '/finance/ledger', icon: <LayoutDashboard size={15} /> },
     { label: 'How it connects', path: '/finance/ledger/connect', icon: <BookOpen size={15} /> },
-    { label: 'Contacts', path: '/finance/ledger/contacts', icon: <Users size={15} /> },
     { label: 'Items', path: '/finance/ledger/items', icon: <Package size={15} /> },
     { label: 'Sales', path: '/finance/ledger/sales', icon: <TrendingUp size={15} />, children: [
+      { label: 'Customers', path: '/finance/ledger/contacts', icon: <></> },
       { label: 'Quotes', path: '/finance/ledger/sales/quotes', icon: <></> },
       { label: 'Sales orders', path: '/finance/ledger/sales/sorders', icon: <></> },
       { label: 'Invoices', path: '/finance/ledger/sales/invoices', icon: <></> },
@@ -90,6 +101,7 @@ export const FINANCE_ADVANCED_NAV: NavSection[] = [
       { label: 'Recurring invoices', path: '/finance/ledger/sales/recurring', icon: <></> },
     ]},
     { label: 'Purchases', path: '/finance/ledger/purchases', icon: <TrendingDown size={15} />, children: [
+      { label: 'Vendors', path: '/finance/vendors', icon: <></> },
       { label: 'Bills', path: '/finance/ledger/purchases/bills', icon: <></> },
       { label: 'Payments', path: '/finance/ledger/purchases/payments', icon: <></> },
       { label: 'Expenses', path: '/finance/ledger/purchases/expenses', icon: <></> },
@@ -100,6 +112,7 @@ export const FINANCE_ADVANCED_NAV: NavSection[] = [
     { label: 'Banking', path: '/finance/ledger/banking', icon: <Landmark size={15} /> },
     { label: 'Accountant', path: '/finance/ledger/journals', icon: <BookMarked size={15} />, children: [
       { label: 'Manual journals', path: '/finance/ledger/journals', icon: <></> },
+      { label: 'Recurring journals', path: '/finance/ledger/journals/recurring', icon: <></> },
       { label: 'Chart of accounts', path: '/finance/ledger/reports', icon: <></> },
       { label: 'Transaction locking', path: '/finance/ledger/lock', icon: <></> },
     ]},
@@ -113,15 +126,15 @@ export const FINANCE_ADVANCED_NAV: NavSection[] = [
       { label: 'Cash flow', path: '/finance/ledger/reports/cf', icon: <></> },
       { label: 'Ratios & equity', path: '/finance/ledger/reports/ratios', icon: <></> },
       { label: 'VAT & WHT summary', path: '/finance/ledger/reports/tax', icon: <></> },
-      { label: 'Budget vs actual', path: '/finance/ledger/reports/budget', icon: <></> },
     ]},
     { label: 'Activity log', path: '/finance/ledger/activity', icon: <Activity size={15} /> },
-    { label: 'Import / export', path: '/finance/ledger/import', icon: <Upload size={15} /> },
   ]},
   { section: 'Operations', items: [
+    { label: 'Administrative requests', path: '/finance/administrative-requests', icon: <ClipboardList size={15} /> },
     { label: 'Petty cash', path: '/finance/petty-cash', icon: <Wallet size={15} /> },
     { label: 'Treasury ledger', path: '/finance/treasury', icon: <BookOpen size={15} /> },
     { label: 'Reconciliation', path: '/finance/recon', icon: <CheckSquare size={15} /> },
+    { label: 'Team access', path: '/finance/team-access', icon: <ShieldCheck size={15} /> },
   ]},
 ];
 
@@ -135,6 +148,7 @@ const TECHNICIAN_NAV: NavSection[] = [
     { label: 'Assets', path: '/technician/assets', icon: <Package size={15} /> },
     { label: 'PPM assigned', path: '/technician/ppm', icon: <Calendar size={15} /> },
     { label: 'Job completion', path: '/technician/jobs', icon: <ClipboardCheck size={15} /> },
+    { label: 'Forms & templates', path: '/forms', icon: <Files size={15} /> },
   ]},
 ];
 
@@ -145,6 +159,7 @@ const ADMIN_NAV: NavSection[] = [
     { label: 'Audit view', path: '/admin/audit', icon: <BookOpen size={15} /> },
   ]},
   { section: 'Finance', items: [
+    { label: 'Finance requests', path: '/admin/administrative-requests', icon: <ClipboardList size={15} /> },
     { label: 'Treasury', path: '/admin/treasury', icon: <Wallet size={15} /> },
   ]},
   { section: 'Oversight', items: [
@@ -157,7 +172,6 @@ const ADMIN_NAV: NavSection[] = [
     { label: 'Site rules', path: '/admin/sites', icon: <ShieldCheck size={15} /> },
     { label: 'PPM registry', path: '/admin/ppm', icon: <Calendar size={15} /> },
     { label: 'People', path: '/admin/people', icon: <Users size={15} /> },
-    { label: 'Technicians', path: '/admin/technicians', icon: <Wrench size={15} /> },
     { label: 'Checklist builder', path: '/admin/checklist-builder', icon: <ClipboardEdit size={15} /> },
     { label: 'User management', path: '/admin/users', icon: <UserPlus size={15} /> },
   ]},
@@ -166,13 +180,15 @@ const ADMIN_NAV: NavSection[] = [
 const ICT_NAV: NavSection[] = [
   { section: 'Workspace', items: [
     { label: 'Dashboard', path: '/ict', icon: <LayoutDashboard size={15} /> },
+    { label: 'Support tickets', path: '/support', icon: <Headphones size={15} /> },
   ]},
   { section: 'Management', items: [
     { label: 'Staff access', path: '/ict/users', icon: <UserPlus size={15} /> },
     { label: 'People', path: '/ict/people', icon: <Users size={15} /> },
     { label: 'Facilities', path: '/ict/facilities', icon: <Building2 size={15} /> },
     { label: 'Site rules', path: '/ict/sites', icon: <Settings size={15} /> },
-    { label: 'Checklist builder', path: '/ict/checklist-builder', icon: <ClipboardEdit size={15} /> },
+    { label: 'System health', path: '/ict/system', icon: <Activity size={15} /> },
+    { label: 'Data export', path: '/ict/data-export', icon: <Database size={15} /> },
   ]},
 ];
 

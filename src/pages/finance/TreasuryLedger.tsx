@@ -39,7 +39,7 @@ export default function TreasuryLedger() {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="stat-card">
           <div className="flex items-start justify-between mb-3">
             <div className="w-9 h-9 rounded-xl bg-emerald-50 flex items-center justify-center">
@@ -77,8 +77,8 @@ export default function TreasuryLedger() {
       {showForm && (
         <div className="card p-5">
           <h2 className="section-title mb-4">New Treasury Entry</h2>
-          <form onSubmit={handleAdd} className="grid grid-cols-2 gap-4">
-            <div className="col-span-2">
+          <form onSubmit={handleAdd} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
               <label className="label">Description *</label>
               <input value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} className="input" placeholder="Entry description" required />
             </div>
@@ -101,7 +101,7 @@ export default function TreasuryLedger() {
                 ))}
               </div>
             </div>
-            <div className="col-span-2 flex gap-3">
+            <div className="sm:col-span-2 flex gap-3">
               <button type="button" onClick={() => setShowForm(false)} className="btn-secondary flex-1">Cancel</button>
               <button type="submit" className="btn-primary flex-1">Add to Ledger</button>
             </div>
@@ -111,7 +111,7 @@ export default function TreasuryLedger() {
 
       {/* Ledger Table */}
       <div className="card overflow-hidden">
-        <table className="w-full">
+        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Treasury entries table"><table className="w-full">
           <thead>
             <tr className="border-b border-slate-100">
               <th className="table-header">Date</th>
@@ -140,7 +140,7 @@ export default function TreasuryLedger() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   );

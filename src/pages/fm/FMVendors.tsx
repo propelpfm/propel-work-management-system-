@@ -4,6 +4,7 @@ import { useStore } from '../../store/useStore';
 import { uploadFile } from '../../lib/db';
 import { formatDate, formatCurrency, vendorMatches } from '../../utils/helpers';
 import type { Vendor } from '../../types';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 function maskAccount(account: string) {
   if (!account) return '—';
@@ -15,6 +16,7 @@ type VendorForm = {
   contactPerson: string; phone: string; email: string; tin: string; rcNumber: string; exemptionNotes: string;
   totalJobsCompleted: number; totalAmountPaid: number; avgCompletionDays: number; lastJobDate: string;
   riskScore: Vendor['riskScore']; tier: Vendor['tier']; verified: boolean; approvalStatus: Vendor['approvalStatus'];
+  customFields: Record<string, string>;
 };
 
 const EMPTY_VENDOR: VendorForm = {
@@ -22,10 +24,11 @@ const EMPTY_VENDOR: VendorForm = {
   contactPerson: '', phone: '', email: '', tin: '', rcNumber: '', exemptionNotes: '',
   totalJobsCompleted: 0, totalAmountPaid: 0, avgCompletionDays: 0, lastJobDate: '',
   riskScore: 'low', tier: '3', verified: false, approvalStatus: 'approved',
+  customFields: {},
 };
 
 export default function FMVendors() {
-  const { vendors, requests, activeSiteId, currentUser, upsertVendor } = useStore();
+  const { vendors, vendorFieldDefs, requests, activeSiteId, currentUser, upsertVendor } = useStore();
   const siteId = activeSiteId ?? currentUser?.siteId;
   const [query, setQuery] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -76,6 +79,7 @@ export default function FMVendors() {
       avgCompletionDays: vendor.avgCompletionDays, lastJobDate: vendor.lastJobDate,
       riskScore: vendor.riskScore, tier: vendor.tier, verified: vendor.verified,
       approvalStatus: vendor.approvalStatus ?? 'approved',
+      customFields: { ...(vendor.customFields ?? {}) },
     });
     setShowForm(true);
   };
@@ -107,6 +111,7 @@ export default function FMVendors() {
         tier: form.tier,
         verified: form.verified,
         approvalStatus: 'approved',
+        customFields: form.customFields,
       });
       resetForm();
       setShowForm(false);
@@ -134,7 +139,7 @@ export default function FMVendors() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="form-group"><label className="label">Vendor name <span className="req">*</span></label><input className="input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required /></div>
             <div className="form-group"><label className="label">Category <span className="req">*</span></label><input className="input" value={form.category} onChange={e => setForm(f => ({ ...f, category: e.target.value }))} placeholder="e.g. HVAC, Electrical" required /></div>
-            <div className="form-group"><label className="label">Type</label><select className="select" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value as Vendor['type'] }))}><option value="recurring">Recurring</option><option value="one_time">One-time</option></select></div>
+            <div className="form-group"><label className="label">Type</label><SearchableSelect className="select" value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value as Vendor['type'] }))}><option value="recurring">Recurring</option><option value="one_time">One-time</option></SearchableSelect></div>
             <div className="form-group"><label className="label">Contact person</label><input className="input" value={form.contactPerson} onChange={e => setForm(f => ({ ...f, contactPerson: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Phone</label><input className="input" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Email</label><input className="input" type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} /></div>
@@ -144,6 +149,9 @@ export default function FMVendors() {
             <div className="form-group"><label className="label">TIN</label><input className="input" value={form.tin} onChange={e => setForm(f => ({ ...f, tin: e.target.value }))} /></div>
             <div className="form-group"><label className="label">RC number</label><input className="input" value={form.rcNumber} onChange={e => setForm(f => ({ ...f, rcNumber: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Exemption / notes</label><input className="input" value={form.exemptionNotes} onChange={e => setForm(f => ({ ...f, exemptionNotes: e.target.value }))} /></div>
+            {vendorFieldDefs.filter(d => d.active).map(d => (
+              <div key={d.id} className="form-group"><label className="label">{d.label}{d.required && <span className="req"> *</span>}</label><input className="input" value={form.customFields[d.id] ?? ''} onChange={e => setForm(f => ({ ...f, customFields: { ...f.customFields, [d.id]: e.target.value } }))} required={d.required} /></div>
+            ))}
           </div>
           {editing && (
             <div className="border-t border-slate-100 pt-4">
@@ -176,7 +184,7 @@ export default function FMVendors() {
 
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm min-w-[720px]">
             <thead>
               <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
                 <th className="px-4 py-3 font-semibold">Vendor</th>
@@ -213,7 +221,7 @@ export default function FMVendors() {
         <div className="card overflow-hidden">
           <div className="p-5 border-b border-slate-100"><h2 className="font-bold">One-off vendor history</h2><p className="text-xs text-slate-500 mt-1">Vendors used once on requests — payment details recorded per job</p></div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm min-w-[600px]">
               <thead><tr className="text-left text-xs text-slate-400 border-b border-slate-100"><th className="px-4 py-3 font-semibold">Vendor</th><th className="px-4 py-3 font-semibold">Bank</th><th className="px-4 py-3 font-semibold">Request</th><th className="px-4 py-3 font-semibold">Amount</th><th className="px-4 py-3 font-semibold">Used</th></tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {oneOffs.map(({ req, v }) => (

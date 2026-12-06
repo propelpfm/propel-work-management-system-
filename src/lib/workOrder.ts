@@ -3,6 +3,8 @@ import type { PPMSchedule, Site, Vendor } from '../types';
 const esc = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const checked = (yes: boolean) => `Yes${yes ? ' ☒' : ' ☐'}&nbsp;&nbsp;&nbsp;No${yes ? ' ☐' : ' ☒'}`;
 
+const DOC_CHROME = `.toc{border:none;break-after:page}.toc h2{font-size:15px;margin:0 0 10px}.toc ol{margin:0;padding-left:22px;font-size:12px}.toc li{padding:3px 0}.doc-pageno{display:none}@media print{.doc-pageno{display:block;position:fixed;bottom:0;left:0;right:0;text-align:center;font-size:9px;color:#555}.doc-pageno .n::after{content:counter(page)}}`;
+
 export function workOrderDocument(input: { schedule: PPMSchedule; site?: Site; vendor?: Vendor; fmName?: string }): string {
   const { schedule: s, site, vendor, fmName } = input;
   const fmtD = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -24,7 +26,9 @@ export function workOrderDocument(input: { schedule: PPMSchedule; site?: Site; v
     .val{font-size:12px;font-weight:600;min-height:16px;white-space:pre-line}
     .sig{border:1px solid #9a9a9a;padding:8px 10px;height:64px;vertical-align:bottom}
     @media print{body{background:#fff;padding:0}.page{box-shadow:none;width:auto}}
+    ${DOC_CHROME}
     </style></head><body>
+    <div class="page"><nav class="toc"><h2>CONTENTS</h2><ol><li>Vendor and request details</li><li>Description of work order request</li><li>Tools, materials and mandatory PPE</li><li>Permit-to-work and toolbox topic</li><li>Signatures — Facility Manager, Contractor Rep, Security Rep</li><li>Facility office note</li></ol></nav></div>
     <div class="page">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:22px">
         <img src="/propel-logo.png" alt="Propel Properties &amp; Facilities Services Ltd. logo" style="width:190px;height:auto" />
@@ -74,6 +78,7 @@ export function workOrderDocument(input: { schedule: PPMSchedule; site?: Site; v
 
       <p style="font-size:10px;color:#555;margin-top:16px;line-height:1.5"><strong>Note:</strong> *The PropelPFM-Facility Unit receives and process request work orders daily. Our overall goals are to schedule and complete these services in a safe and timely manner. To perfect our goals, each must complete a work order form and return to the Facility office.</p>
     </div>
+    <div class="doc-pageno">Page <span class="n"></span></div>
     </body></html>`;
 }
 

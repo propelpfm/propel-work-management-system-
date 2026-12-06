@@ -1,13 +1,26 @@
 import { useState } from 'react';
-import { FileText, Download, TrendingUp, Clock, CheckSquare, Activity, DollarSign } from 'lucide-react';
+import { FileText, Download, TrendingUp, Clock, Activity, DollarSign } from 'lucide-react';
 import { useStore } from '../../store/useStore';
+import ChecklistCompliance from '../shared/ChecklistCompliance';
+import { groupChecklistCompliance } from '../../lib/checklistCompliance';
+
 import { formatCurrency, PRIORITY_LABELS } from '../../utils/helpers';
+import { useSiteBudgets } from '../../lib/facilityFinance';
+import { DOC_CHROME_CSS, pageNumber, tocBlock } from '../../lib/docChrome';
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
 
 export default function AdminReports() {
-  const { requests, checklists, treasury, getBudgetSummaries } = useStore();
+  const { requests, checklists, sites, treasury, getBudgetSummaries } = useStore();
   const [generated, setGenerated] = useState(false);
 
-  const budgets = getBudgetSummaries();
+  const siteBudgets = useSiteBudgets();
+  const budgets = getBudgetSummaries().map(b => {
+    const fb = siteBudgets.get(b.siteId);
+    if (!fb) return b;
+    const spent = fb.yearSpend;
+    return { ...b, spent, monthlyBudget: fb.annual, remaining: fb.annual - spent, utilizationPct: fb.annual > 0 ? Math.round((spent / fb.annual) * 100) : 0 };
+  });
   const paid = requests.filter(r => r.status === 'PAID');
   const totalDisbursed = paid.reduce((s, r) => s + (r.netPayment ?? r.invoiceAmount ?? 0), 0);
   const totalWHT = paid.reduce((s, r) => s + (r.taxAmount ?? 0), 0);
@@ -51,20 +64,22 @@ export default function AdminReports() {
   const handleGenerate = () => {
     const month = new Date().toISOString().slice(0, 7);
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>FacilityOps Monthly Report ${month}</title>
-<style>body{font-family:system-ui,sans-serif;color:#1e293b;margin:40px}h1{font-size:20px}h2{font-size:14px;text-transform:uppercase;color:#64748b;margin-top:28px}table{width:100%;border-collapse:collapse;font-size:12px}td,th{border:1px solid #e2e8f0;padding:6px 10px;text-align:left}.num{font-weight:700}</style></head><body>
+<style>body{font-family:system-ui,sans-serif;color:#1e293b;margin:40px}h1{font-size:20px}h2{font-size:14px;text-transform:uppercase;color:#64748b;margin-top:28px}table{width:100%;border-collapse:collapse;font-size:12px}td,th{border:1px solid #e2e8f0;padding:6px 10px;text-align:left}.num{font-weight:700}${DOC_CHROME_CSS}</style></head><body>
 <h1>Propel Properties &amp; Facilities Services Ltd. — Monthly Facility Operations Report</h1><p>Generated ${new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+${tocBlock(['Executive summary', 'Spend vs budget', 'Incidents by priority', 'Department TAT (avg hours)', 'Checklist compliance by facility'])}
 <h2>Executive summary</h2><table>
-<tr><th>Total requests</th><th>Total disbursed</th><th>WHT withheld</th><th>Treasury inflow</th><th>SLA breaches</th><th>Checklist compliance</th></tr>
+<tr><th>Total requests</th><th>Total disbursed</th><th>WHT withheld</th><th>Treasury inflow</th><th>Service level breaches</th><th>Checklist compliance</th></tr>
 <tr><td class="num">${requests.length}</td><td class="num">${formatCurrency(totalDisbursed)}</td><td class="num">${formatCurrency(totalWHT)}</td><td class="num">${formatCurrency(treasuryInflow)}</td><td class="num">${slaBreached}</td><td class="num">${checklistCompliance}%</td></tr></table>
 <h2>Spend vs budget</h2><table><tr><th>Site</th><th>Spent</th><th>Budget</th><th>Utilization</th></tr>
 ${budgets.map(b => `<tr><td>${b.siteName}</td><td>${formatCurrency(b.spent)}</td><td>${formatCurrency(b.monthlyBudget)}</td><td>${b.utilizationPct}%</td></tr>`).join('')}</table>
-<h2>Incidents by priority</h2><table><tr><th>Priority</th><th>Count</th><th>SLA breached</th></tr>
+<h2>Incidents by priority</h2><table><tr><th>Priority</th><th>Count</th><th>Breached</th></tr>
 ${priorityBreakdown.map(p => `<tr><td>${p.label}</td><td>${p.count}</td><td>${p.breached}</td></tr>`).join('')}</table>
 <h2>Department TAT (avg hours)</h2><table><tr><th>Department</th><th>Avg TAT</th></tr>
 ${tatByDept.map(d => `<tr><td>${d.dept}</td><td>${d.avgHours}h</td></tr>`).join('')}</table>
-<h2>Checklist log</h2><table><tr><th>Checklist</th><th>Status</th></tr>
-${checklists.map(c => `<tr><td>${c.title}</td><td>${c.submittedToAdmin ? 'Submitted' : 'Pending'}</td></tr>`).join('')}</table>
-</body></html>`;
+<h2>Checklist compliance by facility</h2>
+<p>Submission rate is submitted forms divided by recorded forms; it is not inspection pass rate.</p>
+${groupChecklistCompliance(sites, checklists).map(group => `<h3>${escapeHtml(group.siteName)}</h3><p>${group.submitted} submitted; ${group.pending} pending; ${group.rate === null ? 'No checklist records' : `${group.rate}% submission rate`}</p><table><tr><th>Checklist</th><th>Status</th></tr>${group.checklists.map(checklist => `<tr><td>${escapeHtml(checklist.title)}</td><td>${checklist.submittedToAdmin ? 'Submitted' : 'Pending'}</td></tr>`).join('')}</table>`).join('')}
+${pageNumber()}</body></html>`;
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
     const a = document.createElement('a');
     a.href = url;
@@ -169,7 +184,7 @@ ${checklists.map(c => `<tr><td>${c.title}</td><td>${c.submittedToAdmin ? 'Submit
               <div key={p.priority} className="bg-slate-50 rounded-xl p-4 text-center">
                 <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">{p.label}</p>
                 <p className="text-3xl font-extrabold text-slate-800">{p.count}</p>
-                <p className="text-xs text-red-500 mt-1">{p.breached} SLA breached</p>
+                <p className="text-xs text-red-500 mt-1">{p.breached} service level breaches</p>
               </div>
             ))}
           </div>
@@ -181,33 +196,7 @@ ${checklists.map(c => `<tr><td>${c.title}</td><td>${c.submittedToAdmin ? 'Submit
             <div className="w-6 h-6 rounded bg-brand-600 flex items-center justify-center text-white text-xs font-bold">4</div>
             <h2 className="section-title">Checklist Compliance</h2>
           </div>
-          <div className="grid grid-cols-3 gap-4">
-            {[
-              { label: 'Total Checklists', value: checklists.length },
-              { label: 'Submitted', value: checklists.filter(c => c.submittedToAdmin).length },
-              { label: 'Compliance Rate', value: `${checklistCompliance}%` },
-            ].map(s => (
-              <div key={s.label} className="bg-slate-50 rounded-xl p-4 text-center">
-                <p className="text-xs text-slate-400 font-semibold uppercase tracking-wide mb-2">{s.label}</p>
-                <p className={`text-2xl font-bold ${typeof s.value === 'string' && s.value.endsWith('%') ? (checklistCompliance >= 80 ? 'text-emerald-600' : 'text-amber-600') : 'text-slate-800'}`}>
-                  {s.value}
-                </p>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 space-y-2">
-            {checklists.map(cl => (
-              <div key={cl.id} className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0">
-                <div className="flex items-center gap-2">
-                  <CheckSquare size={13} className={cl.submittedToAdmin ? 'text-emerald-500' : 'text-slate-300'} />
-                  <span className="text-sm text-slate-700">{cl.title}</span>
-                </div>
-                <span className={`badge ${cl.submittedToAdmin ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                  {cl.submittedToAdmin ? 'Submitted' : 'Pending'}
-                </span>
-              </div>
-            ))}
-          </div>
+          <ChecklistCompliance />
         </div>
 
         {/* Section 5: Department TAT */}
@@ -242,16 +231,16 @@ ${checklists.map(c => `<tr><td>${c.title}</td><td>${c.submittedToAdmin ? 'Submit
           </div>
         </div>
 
-        {/* Section 6: SLA Compliance */}
+        {/* Section 6: Service level compliance */}
         <div className="card p-6">
           <div className="flex items-center gap-2 mb-4">
             <div className="w-6 h-6 rounded bg-brand-600 flex items-center justify-center text-white text-xs font-bold">6</div>
-            <h2 className="section-title">SLA Compliance Summary</h2>
+            <h2 className="section-title">Service Level Compliance Summary</h2>
           </div>
           <div className="grid grid-cols-3 gap-4">
             {[
               { label: 'Total Requests', value: requests.length },
-              { label: 'SLA Breaches', value: slaBreached, danger: true },
+              { label: 'Service level breaches', value: slaBreached, danger: true },
               {
                 label: 'Compliance Rate',
                 value: `${Math.round(((requests.length - slaBreached) / Math.max(requests.length, 1)) * 100)}%`,

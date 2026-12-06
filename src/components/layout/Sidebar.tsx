@@ -1,6 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import { useState } from 'react';
-import { LogOut, KeyRound, ChevronDown } from 'lucide-react';
+import { LogOut, KeyRound, ChevronDown, X } from 'lucide-react';
 import type { UserRole } from '../../types';
 import { ROLE_LABELS } from '../../utils/helpers';
 import { useStore } from '../../store/useStore';
@@ -18,13 +18,21 @@ const ROLE_COLOR: Record<UserRole, string> = {
   technician:       '#5c8f1a',
 };
 
-export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function Sidebar({ open, onClose, mobile = false }: { open: boolean; onClose: () => void; mobile?: boolean }) {
   const { currentUser, logout: clearSession, sites, requests, checklists, checklistTemplates, ppmSchedules, activeSiteId, financeAdvanced } = useStore();
   const { supabaseUser, logout } = useAuth();
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   if (!currentUser) return null;
 
-  const sections = currentUser.role === 'finance' && financeAdvanced ? FINANCE_ADVANCED_NAV : NAV_MAP[currentUser.role];
+  const isCfo = currentUser.financeLevel === 'cfo';
+  const rawSections = currentUser.role === 'finance' && financeAdvanced ? FINANCE_ADVANCED_NAV : NAV_MAP[currentUser.role];
+  const allowedModules = currentUser.role === 'finance' && !isCfo ? currentUser.financeModules : undefined;
+  const navAllowed = (i: { path: string; label: string }) => !allowedModules || allowedModules.includes(`${i.path}|${i.label}`) || allowedModules.includes(i.path);
+  const sections = rawSections
+    .map(s => ({ ...s, items: s.items
+      .filter(i => (i.path !== '/finance/team-access' || isCfo) && navAllowed(i))
+      .map(i => ({ ...i, children: i.children?.filter(navAllowed) })) }))
+    .filter(s => s.items.length > 0);
   const initials = currentUser.name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();
   const siteName = sites.find(s => s.id === currentUser.siteId)?.name;
   const roleColor = ROLE_COLOR[currentUser.role];
@@ -49,7 +57,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   };
 
   return (
-    <aside className={`app-sidebar ${open ? 'open' : ''}`}>
+    <aside className={`app-sidebar ${open ? 'open' : ''}`} inert={mobile && !open} role={mobile ? 'dialog' : undefined} aria-modal={mobile && open ? true : undefined} aria-label="Main navigation">
 
       {/* Logo */}
       <div className="px-4 py-4 border-b" style={{ borderColor: '#2d3318' }}>
@@ -57,10 +65,11 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center flex-shrink-0 p-0.5">
             <img src="/favicon-64.png" alt="" className="w-full h-full object-contain" />
           </div>
-          <div>
+          <div className="flex-1 min-w-0">
             <div className="text-white font-semibold text-[11px] leading-tight">Propel Works Management Systems</div>
             <div className="text-[10px] tracking-wide" style={{ color: '#a8cf45' }}>Propel Properties &amp; Facilities</div>
           </div>
+          {mobile && <button onClick={onClose} aria-label="Close navigation" className="sidebar-close"><X size={20} /></button>}
         </div>
       </div>
 

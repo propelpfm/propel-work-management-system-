@@ -1,14 +1,21 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle, XCircle, AlertTriangle, FileText, Eye } from 'lucide-react';
 import { useStore } from '../../store/useStore';
-import { PriorityBadge } from '../../components/shared/Badges';
+import { PriorityBadge, StatusBadge } from '../../components/shared/Badges';
+import RequestReferences from '../../components/shared/RequestReferences';
 import { formatCurrency, formatDate, getSlaStatus } from '../../utils/helpers';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function SupervisorApprovals() {
   const navigate = useNavigate();
   const { currentUser, requests, updateRequestStatus } = useStore();
 
-  const queue = requests.filter(r => r.status === 'PO_GENERATED' || r.status === 'SUPERVISOR_APPROVAL');
+  const [history, setHistory] = useState(false);
+  const isPending = (status: string) => status === 'PO_GENERATED' || status === 'SUPERVISOR_APPROVAL';
+  const queue = requests
+    .filter(r => history || isPending(r.status))
+    .sort((a, b) => history ? b.createdAt.localeCompare(a.createdAt) : 0);
   // Requests this supervisor already decided — visible history of approvals/rejections
   const mine = (a: { userId?: string; userName?: string; action?: string }) =>
     (a.userId === currentUser?.id || (!!a.userName && a.userName === currentUser?.name)) && /approv|reject/i.test(a.action ?? '');
@@ -33,9 +40,15 @@ export default function SupervisorApprovals() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="page-title">Approval queue</h1>
-        <p className="page-subtitle">{queue.length} requests awaiting your decision</p>
+      <div className="flex items-end justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="page-title">Approval queue</h1>
+          <p className="page-subtitle">{history ? `${queue.length} requests — full history` : `${queue.length} requests awaiting your decision`}</p>
+        </div>
+        <SearchableSelect className="select w-auto" value={history ? 'all' : 'pending'} onChange={e => setHistory(e.target.value === 'all')} aria-label="Queue filter">
+          <option value="pending">Pending decision</option>
+          <option value="all">All requests (history)</option>
+        </SearchableSelect>
       </div>
 
       <div className="space-y-4">
@@ -47,10 +60,11 @@ export default function SupervisorApprovals() {
                 <div className="flex-1 min-w-0">
                   {/* Header row */}
                   <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <span className="text-sm font-bold text-brand-600">{req.requestNumber}</span>
+                    <RequestReferences request={req} />
                     <PriorityBadge priority={req.priority} />
                     <span className="text-xs text-slate-400">·</span>
                     <span className="text-xs text-slate-500">{req.siteName}</span>
+                    {history && <StatusBadge status={req.status} />}
                     {req.isBudgetWarning && (
                       <span className="badge bg-red-100 text-red-700">
                         <AlertTriangle size={9} className="mr-0.5" /> Budget Warning
@@ -85,7 +99,7 @@ export default function SupervisorApprovals() {
                       </div>
                     )}
                     <div>
-                      <p className="text-xs text-slate-400 uppercase tracking-wide font-semibold">SLA</p>
+                      <p className="text-xs text-slate-400 uppercase tracking-wide font-semibold">Service level</p>
                       <p className={`text-sm font-semibold ${sla.color}`}>{sla.label}</p>
                     </div>
                   </div>
@@ -99,12 +113,12 @@ export default function SupervisorApprovals() {
                   <button onClick={() => navigate(`/request/${req.id}`)} className="btn-secondary text-xs py-1.5">
                     <Eye size={13} /> View Full
                   </button>
-                  <button onClick={e => handleApprove(e, req.id)} className="btn-success text-xs py-1.5">
+                  {isPending(req.status) && <><button onClick={e => handleApprove(e, req.id)} className="btn-success text-xs py-1.5">
                     <CheckCircle size={13} /> Approve
                   </button>
                   <button onClick={e => handleReject(e, req.id)} className="btn-danger text-xs py-1.5">
                     <XCircle size={13} /> Reject
-                  </button>
+                  </button></>}
                 </div>
               </div>
             </div>
@@ -125,12 +139,12 @@ export default function SupervisorApprovals() {
       {decided.length > 0 && (
         <div className="card overflow-hidden">
           <div className="p-5 border-b border-slate-100"><h2 className="font-bold">Your recent decisions</h2><p className="text-xs text-slate-500 mt-1">Requests you approved or rejected, with the comment recorded</p></div>
-          <table className="w-full">
+          <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Recent approval decisions"><table className="w-full">
             <thead><tr className="border-b border-slate-100 text-left"><th className="table-header">Request</th><th className="table-header">Description</th><th className="table-header">Decision</th><th className="table-header">Comment</th><th className="table-header">When</th><th className="table-header"></th></tr></thead>
             <tbody>
               {decided.map(({ req, entry }) => (
                 <tr key={req.id} className="table-row">
-                  <td className="table-cell font-bold text-brand-600">{req.requestNumber}</td>
+                  <td className="table-cell"><RequestReferences request={req} /></td>
                   <td className="table-cell text-sm max-w-64 truncate">{req.description}</td>
                   <td className="table-cell"><span className={`text-xs font-bold ${/reject/i.test(entry.action) ? 'text-red-600' : 'text-emerald-600'}`}>{/reject/i.test(entry.action) ? 'Rejected' : 'Approved'}</span></td>
                   <td className="table-cell text-xs text-slate-500 max-w-56 truncate">{entry.comment || '—'}</td>
@@ -139,7 +153,7 @@ export default function SupervisorApprovals() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
       )}
     </div>

@@ -28,6 +28,8 @@ export interface User {
   trade: string;
   active?: boolean;
   notes?: string;
+  financeLevel?: 'accountant' | 'cfo';
+  financeModules?: string[];
   actingForProfileId?: string;
   actingStart?: string;
   actingEnd?: string;
@@ -105,7 +107,16 @@ export interface Vendor {
   requestedBy?: string;
   guarantorProfileId?: string;
   documents?: { name: string; url: string }[];
+  customFields?: Record<string, string>;
   createdAt: string;
+}
+
+export interface VendorFieldDef {
+  id: string;
+  label: string;
+  required: boolean;
+  position: number;
+  active: boolean;
 }
 
 export interface FacilityVendorSLA {
@@ -190,6 +201,8 @@ export interface MaintenanceRequest {
   description: string;
   category?: string;
   budgetCategoryId?: string;
+  budgetLineItemId?: string;
+  isAdvanceRequest?: boolean;
   location?: string;
   slaAvailable?: boolean;
   oneTimeVendor?: {
@@ -348,6 +361,10 @@ export interface Incident {
   occurredAt: string;
   resolvedAt?: string;
   resolutionNotes?: string;
+  locationDetail?: string;
+  assessment?: string;
+  sequenceOfEvents?: string;
+  securityMeasures?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -370,6 +387,7 @@ export interface PettyCashEntry {
   siteId: string;
   amount: number;
   type: 'top_up' | 'expense';
+  purpose?: 'petty' | 'utilities';
   description: string;
   receiptUrl?: string;
   recordedBy: string;
@@ -443,18 +461,27 @@ export interface FinAccount {
   code: string;
   name: string;
   type: FinAccountType;
+  parentId?: string;
   locked: boolean;
 }
 
 export interface FinJournalEntry {
   id: string;
+  reversalOf?: string;
+  publishOn?: string;
+  attachments?: { name: string; path: string }[];
   no: string;
-  source: 'journal' | 'invoice' | 'receipt' | 'bill' | 'payment' | 'expense' | 'bank' | 'fx' | 'credit_note' | 'vendor_credit';
+  source: 'journal' | 'invoice' | 'receipt' | 'bill' | 'payment' | 'facility_bill' | 'expense' | 'bank' | 'fx' | 'credit_note' | 'vendor_credit';
   sourceId?: string;
   date: string;
   ref?: string;
   notes?: string;
-  status: 'draft' | 'published' | 'void';
+  status: 'draft' | 'pending_approval' | 'published' | 'void';
+  submittedBy?: string;
+  submittedAt?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  approvalNote?: string;
   createdBy: string;
   createdAt: string;
 }
@@ -480,6 +507,7 @@ export interface FinContact {
   bankName?: string;
   bankAccountNo?: string;
   bankCode?: string;
+  vendorId?: string;
 }
 
 export interface FinItem {
@@ -492,7 +520,7 @@ export interface FinItem {
 }
 
 export type FinDocKind = 'invoice' | 'receipt' | 'bill' | 'payment' | 'expense' | 'bank' | 'project' | 'timesheet' | 'journal' | 'fx' | 'lock' | 'quote' | 'sales_order' | 'depreciation' | 'credit_note' | 'vendor_credit';
-export type FinDocStatus = 'draft' | 'issued' | 'part_paid' | 'paid' | 'void' | 'published' | 'reconciled';
+export type FinDocStatus = 'draft' | 'issued' | 'part_paid' | 'paid' | 'void' | 'published' | 'reconciled' | 'pending_approval';
 
 export interface FinDocument {
   id: string;
@@ -509,6 +537,60 @@ export interface FinDocument {
   payload: Record<string, unknown>;
   createdBy: string;
   createdAt: string;
+}
+
+export interface BankStatement {
+  id: string;
+  bankAccountId: string;
+  filename: string;
+  importedBy: string;
+  createdAt: string;
+}
+
+export type BankStatementLineStatus = 'unmatched' | 'matched' | 'unreconciled' | 'ignored';
+
+export interface BankStatementLine {
+  id: string;
+  statementId: string;
+  bankAccountId: string;
+  lineDate: string;
+  description: string;
+  reference: string;
+  amount: number; // positive = money in, negative = money out
+  status: BankStatementLineStatus;
+  matchedLineId?: string;
+  note: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  createdAt: string;
+}
+
+export interface RecurringJournalLine {
+  accountId: string;
+  dr: number;
+  cr: number;
+  memo?: string;
+  siteId?: string;
+  contactId?: string;
+}
+export interface RecurringManualJournal {
+  id: string;
+  name: string;
+  frequency: 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+  nextRun: string;
+  endDate?: string;
+  postingMode: 'draft' | 'published';
+  lines: RecurringJournalLine[];
+  active: boolean;
+  version: number;
+  lastError?: string;
+}
+export interface RecurringJournalWorkspace {
+  templates: RecurringManualJournal[];
+  runs: { id: string; templateId: string; dueDate: string; entryId: string; createdAt: string }[];
+  accounts: FinAccount[];
+  contacts: FinContact[];
+  sites: Site[];
 }
 
 export interface FinRecurring {

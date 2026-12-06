@@ -5,7 +5,9 @@ import {
   Users, Zap, ShieldCheck, Timer,
 } from 'lucide-react';
 import { useStore } from '../../store/useStore';
+import ChecklistCompliance from '../shared/ChecklistCompliance';
 import { PRIORITY_LABELS, formatCurrency } from '../../utils/helpers';
+import { useSiteBudgets } from '../../lib/facilityFinance';
 
 const COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
 
@@ -16,6 +18,7 @@ function hoursBetween(a: string, b: string) {
 export default function AdminAnalytics() {
   const navigate = useNavigate();
   const { currentUser, requests, checklists, sites, users, facilityVendorSLAs, pettyCash, getSiteMonthSpend } = useStore();
+  const siteBudgets = useSiteBudgets();
 
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -66,14 +69,16 @@ export default function AdminAnalytics() {
 
   // Site health map — month spend vs monthly budget, remaining balance + live petty cash float
   const siteHealth = sites.map(s => {
-    const spent = getSiteMonthSpend(s.id);
-    const pct = s.monthlyBudget > 0 ? Math.round((spent / s.monthlyBudget) * 100) : 0;
+    const fb = siteBudgets.get(s.id);
+    const annual = fb?.annual ?? s.monthlyBudget;
+    const spent = fb?.yearSpend ?? getSiteMonthSpend(s.id);
+    const pct = annual > 0 ? Math.round((spent / annual) * 100) : 0;
     const health = pct >= 90 ? 'overspent' : pct >= 75 ? 'watch' : 'healthy';
-    const balance = s.monthlyBudget - spent;
+    const balance = annual - spent;
     const float = pettyCash
       .filter(p => p.siteId === s.id && p.status === 'approved')
       .reduce((sum, p) => sum + (p.type === 'top_up' ? p.amount : -p.amount), 0);
-    return { ...s, spent, pct, health, balance, float };
+    return { ...s, spent, pct, health, balance, float, annual };
   });
 
   const statCards = [
@@ -82,7 +87,7 @@ export default function AdminAnalytics() {
     { label: `Requests ${now.toLocaleDateString('en-NG', { month: 'short' })}`, value: thisMonth.length, icon: <Activity size={14} className="text-brand-600" />, chip: `${requests.length} total` },
     { label: 'Total spend', value: formatCurrency(totalSpend), icon: <DollarSign size={14} className="text-emerald-600" />, chip: `${paid.length} paid` },
     { label: 'Avg cycle TAT', value: completedCycle.length ? avgCycleLabel : '—', icon: <Timer size={14} className="text-blue-600" />, chip: 'request → paid' },
-    { label: 'SLAs expiring', value: slasExpiring.length, icon: <ShieldCheck size={14} className={slasExpiring.length ? 'text-amber-600' : 'text-emerald-600'} />, chip: '< 90 days' },
+    { label: 'Agreements expiring', value: slasExpiring.length, icon: <ShieldCheck size={14} className={slasExpiring.length ? 'text-amber-600' : 'text-emerald-600'} />, chip: '< 90 days' },
   ];
 
   return (
@@ -118,7 +123,7 @@ export default function AdminAnalytics() {
       {/* Alert chips row */}
       {(slaBreached > 0 || emergencyBypasses > 0) && (
         <div className="flex flex-wrap gap-2">
-          {slaBreached > 0 && <span className="badge bg-red-100 text-red-700"><AlertTriangle size={11} /> {slaBreached} SLA breach{slaBreached === 1 ? '' : 'es'} active</span>}
+          {slaBreached > 0 && <span className="badge bg-red-100 text-red-700"><AlertTriangle size={11} /> {slaBreached} service level breach{slaBreached === 1 ? '' : 'es'} active</span>}
           {emergencyBypasses > 0 && <span className="badge bg-violet-100 text-violet-700"><Zap size={11} /> {emergencyBypasses} emergency bypass{emergencyBypasses === 1 ? '' : 'es'} used</span>}
         </div>
       )}
@@ -140,7 +145,7 @@ export default function AdminAnalytics() {
                       {s.health === 'healthy' ? 'Healthy' : s.health === 'watch' ? 'Watch' : 'Overspent'}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">{formatCurrency(s.spent)} / {formatCurrency(s.monthlyBudget)} · {s.pct}%</p>
+                  <p className="text-xs text-slate-400 mt-0.5">{formatCurrency(s.spent)} / {formatCurrency(s.annual)} · {s.pct}%</p>
                   <p className="text-xs mt-0.5">
                     <span className={`font-semibold ${s.balance < 0 ? 'text-red-600' : 'text-emerald-700'}`}>Balance {formatCurrency(s.balance)}</span>
                     {s.pettyCashEnabled && <span className="text-slate-400"> · Float {formatCurrency(s.float)}</span>}
@@ -185,7 +190,7 @@ export default function AdminAnalytics() {
       {/* Compliance row */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <div className="card-elevated p-5">
-          <h2 className="section-title mb-4">SLA compliance by priority</h2>
+          <h2 className="section-title mb-4">Service level compliance by priority</h2>
           <div className="space-y-3">
             {slaStats.map(s => (
               <div key={s.priority}>
@@ -213,6 +218,7 @@ export default function AdminAnalytics() {
               </div>
             </div>
             <p className="text-xs text-slate-400">{checklists.filter(c => c.submittedToAdmin).length} of {checklists.length} checklists submitted</p>
+            <ChecklistCompliance compact />
           </div>
         </div>
       </div>

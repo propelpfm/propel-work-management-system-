@@ -42,9 +42,9 @@ export default function Login() {
   };
 
   const brandPanel = (
-    <div className="hidden md:flex w-80 flex-col justify-between p-10" style={{ background: '#1e2110' }}>
+    <div className="order-2 md:order-none flex w-full md:w-72 lg:w-80 shrink-0 flex-col justify-between gap-6 p-6 lg:p-10" style={{ background: '#1e2110' }}>
       <div>
-        <div className="flex items-center gap-3 mb-12">
+        <div className="flex items-center gap-3 mb-6 md:mb-12">
           <div className="w-10 h-10 rounded-lg bg-white flex items-center justify-center flex-shrink-0 p-1">
             <img src="/favicon-64.png" alt="" className="w-full h-full object-contain" />
           </div>
@@ -60,7 +60,7 @@ export default function Login() {
           To be the world&rsquo;s most respected African Real Estate Services Brand.
         </p>
         <p className="mt-8 text-xs font-bold uppercase tracking-widest" style={{ color: '#a8cf45' }}>Our core values</p>
-        <div className="mt-3 space-y-3">
+        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-1">
           {['Professionalism', 'Integrity', 'Long lasting relationships', 'Excellence', 'Service'].map(f => (
             <div key={f} className="flex items-center gap-2.5">
               <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: '#7a8c3c' }} />
@@ -74,10 +74,10 @@ export default function Login() {
   );
 
   return (
-    <div className="h-screen flex overflow-y-auto" style={{ background: '#f4f5f7' }}>
+    <div className="auth-login min-h-dvh flex flex-col md:flex-row" style={{ background: '#f4f5f7' }}>
       {brandPanel}
 
-      <div className="flex-1 flex items-center justify-center p-8 min-h-full">
+      <div className="login-form-panel order-1 md:order-none min-w-0 flex-1 flex items-center justify-center px-5 py-8 sm:p-8">
         <div className="w-full max-w-lg">
 
           {/* Brand logo — full wordmark, white bg blended into the page via multiply */}
@@ -106,7 +106,7 @@ export default function Login() {
                       type="email" required value={email}
                       onChange={e => setEmail(e.target.value)}
                       placeholder="you@company.com"
-                      className="w-full pl-9 pr-4 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                      className="w-full pl-9 pr-4 py-2.5 text-base md:text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
                   </div>
                 </div>
@@ -118,7 +118,7 @@ export default function Login() {
                       type="password" required value={password}
                       onChange={e => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full pl-9 pr-4 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                      className="w-full pl-9 pr-4 py-2.5 text-base md:text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
                     />
                   </div>
                 </div>

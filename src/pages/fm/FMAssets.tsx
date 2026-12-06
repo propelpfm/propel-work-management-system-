@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
+import AssetDocuments from '../../components/shared/AssetDocuments';
+import { downloadAssetRegistry } from '../../lib/assetRegistry';
+import { ppmToday } from '../../lib/ppmMonitoring';
 import { useNavigate } from 'react-router-dom';
 import { Package, Calendar, Wrench, DollarSign, Plus, MapPin, Layers3, ChevronDown, ChevronRight, Pencil } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency, formatDate, compareFloors, normalizeFloor } from '../../utils/helpers';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function FMAssets() {
   const navigate = useNavigate();
-  const { currentUser, assets, activeSiteId, createAsset, updateAsset } = useStore();
+  const { currentUser, assets, sites, activeSiteId, createAsset, updateAsset } = useStore();
   const siteId = activeSiteId ?? currentUser?.siteId;
   const siteAssets = assets.filter(a => a.siteId === siteId);
   const [adding, setAdding] = useState(false);
@@ -68,12 +72,13 @@ export default function FMAssets() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="page-title">Site assets</h1>
           <p className="page-subtitle">{siteAssets.length} assets registered · {siteAssets.filter(a => a.status === 'under_repair').length} under repair</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-secondary" disabled={!siteAssets.length || !siteId} onClick={() => downloadAssetRegistry(siteAssets, { id: siteId!, name: sites.find(site => site.id === siteId)?.name ?? siteId! }, ppmToday())}>Download register (CSV)</button>
           <button onClick={() => navigate('/fm/request/new')} className="btn-ghost">
             <Plus size={13} /> Log issue
           </button>
@@ -109,11 +114,11 @@ export default function FMAssets() {
             <div className="form-field"><label>Estimated shelf life (months)</label>
               <input className="inp" type="number" min={0} value={form.shelfLifeMonths} onChange={e => setForm(f => ({ ...f, shelfLifeMonths: e.target.value }))} /></div>
             <div className="form-field"><label>Status</label>
-              <select className="sel" value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value as typeof form.status }))}>
+              <SearchableSelect className="sel" value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value as typeof form.status }))}>
                 <option value="operational">Operational</option>
                 <option value="under_repair">Under repair</option>
                 <option value="decommissioned">Decommissioned</option>
-              </select></div>
+              </SearchableSelect></div>
           </div>
           {saveError && <p className="text-xs text-red-600 mt-3">{saveError}</p>}
           <div className="flex gap-2 mt-3">
@@ -175,6 +180,7 @@ export default function FMAssets() {
                       ))}</div>
                     </div>
                   )}
+                  <AssetDocuments asset={asset} />
                 </div>
               );
             })}

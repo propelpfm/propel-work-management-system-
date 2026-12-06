@@ -1,8 +1,9 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Loader2, Mail, Pencil, ShieldCheck, UserPlus, Users, XCircle } from 'lucide-react';
 import { useStore } from '../../store/useStore';
-import { fetchUsers, inviteStaff, updateStaff } from '../../lib/db';
+import { fetchUsers, inviteStaff, updateStaff, setFinanceLevel } from '../../lib/db';
 import type { User, UserRole } from '../../types';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 const ROLES: Array<{ value: UserRole; label: string }> = [
   { value: 'facility_manager', label: 'Facility Manager' },
@@ -53,6 +54,9 @@ export default function AdminUsers() {
         department: ROLES.find(r => r.value === newRole)?.label ?? newRole,
         active: (f.editActive as HTMLInputElement).checked,
       });
+      if (newRole === 'finance' && (f.editFinanceLevel as HTMLSelectElement | undefined)?.value) {
+        await setFinanceLevel(editing.id, (f.editFinanceLevel as HTMLSelectElement).value as 'accountant' | 'cfo');
+      }
       const refreshed = await fetchUsers();
       useStore.setState({ users: refreshed });
       setEditing(null);
@@ -115,11 +119,11 @@ export default function AdminUsers() {
           <div className="form-group"><label className="label" htmlFor="staff-name">Full name</label><input id="staff-name" className="input" value={name} onChange={e => setName(e.target.value)} required /></div>
           <div className="form-group"><label className="label" htmlFor="staff-email">Work email</label><input id="staff-email" className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} required /></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="form-group"><label className="label" htmlFor="staff-role">Role</label><select id="staff-role" className="select" value={role} onChange={e => setRole(e.target.value as UserRole)}>{roleOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div>
+            <div className="form-group"><label className="label" htmlFor="staff-role">Role</label><SearchableSelect id="staff-role" className="select" value={role} onChange={e => setRole(e.target.value as UserRole)}>{roleOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</SearchableSelect></div>
             <div className="form-group"><label className="label" htmlFor="staff-phone">Phone</label><input id="staff-phone" className="input" value={phone} onChange={e => setPhone(e.target.value)} /></div>
           </div>
           {role === 'technician' && <div className="form-group"><label className="label" htmlFor="staff-trade">Trade / specialty</label><input id="staff-trade" className="input" placeholder="e.g. Electrical, HVAC, Plumbing" value={trade} onChange={e => setTrade(e.target.value)} required /></div>}
-          {(role === 'facility_manager' || role === 'technician') && <div className="form-group"><label className="label" htmlFor="staff-site">Facility</label><select id="staff-site" className="select" value={siteId} onChange={e => setSiteId(e.target.value)} required><option value="">Select facility</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select>{sites.length === 0 && <p className="text-xs text-amber-700">Create a facility before inviting this role.</p>}</div>}
+          {(role === 'facility_manager' || role === 'technician') && <div className="form-group"><label className="label" htmlFor="staff-site">Facility</label><SearchableSelect id="staff-site" className="select" value={siteId} onChange={e => setSiteId(e.target.value)} required><option value="">Select facility</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</SearchableSelect>{sites.length === 0 && <p className="text-xs text-amber-700">Create a facility before inviting this role.</p>}</div>}
           {message && <div role="status" className={`rounded-lg px-3 py-2 text-sm ${message.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>{message.text}</div>}
           <button className="btn-primary w-full justify-center" disabled={saving || ((role === 'facility_manager' || role === 'technician') && sites.length === 0)}>{saving ? <Loader2 size={15} className="animate-spin" /> : <Mail size={15} />}Send secure invitation</button>
         </form>
@@ -133,7 +137,7 @@ export default function AdminUsers() {
                 <p className="text-xs text-slate-500 truncate">{user.email}</p>
               </div>
               <div className="text-right flex items-center gap-3">
-                <div><span className="badge bg-brand-50 text-brand-700">{ROLES.find(item => item.value === user.role)?.label ?? user.role}</span><p className="text-[11px] text-slate-400 mt-1">{(user.siteIds?.length ? user.siteIds : user.siteId ? [user.siteId] : []).map(id => sites.find(s => s.id === id)?.name).filter(Boolean).join(', ') || user.department}</p></div>
+                <div><span className="badge bg-brand-50 text-brand-700">{ROLES.find(item => item.value === user.role)?.label ?? user.role}</span>{user.role === 'finance' && <span className="badge bg-slate-100 text-slate-500 ml-1">{user.financeLevel === 'accountant' ? 'Accountant' : 'CFO'}</span>}<p className="text-[11px] text-slate-400 mt-1">{(user.siteIds?.length ? user.siteIds : user.siteId ? [user.siteId] : []).map(id => sites.find(s => s.id === id)?.name).filter(Boolean).join(', ') || user.department}</p></div>
                 {(currentUser?.role === 'admin' || !EXECUTIVE_ROLES.includes(user.role)) && (
                   <button onClick={() => openEdit(user)} className="btn-secondary !py-1 !px-2 text-xs"><Pencil size={12} />Edit</button>
                 )}
@@ -163,8 +167,9 @@ export default function AdminUsers() {
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
             <div className="form-group"><label className="label" htmlFor="edit-name">Full name</label><input id="edit-name" name="editName" className="input" defaultValue={editing.name} required /></div>
             <div className="form-group"><label className="label" htmlFor="edit-phone">Phone</label><input id="edit-phone" name="editPhone" className="input" defaultValue={editing.phone} /></div>
-            <div className="form-group"><label className="label" htmlFor="edit-role">Role</label><select id="edit-role" name="editRole" className="select" defaultValue={editing.role}>{roleOptions.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}</select></div>
+            <div className="form-group"><label className="label" htmlFor="edit-role">Role</label><SearchableSelect id="edit-role" name="editRole" className="select" defaultValue={editing.role}>{roleOptions.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}</SearchableSelect></div>
             <div className="form-group"><label className="label" htmlFor="edit-trade">Trade / specialty</label><input id="edit-trade" name="editTrade" className="input" defaultValue={editing.trade} placeholder="Technicians only" /></div>
+            {editing.role === 'finance' && <div className="form-group"><label className="label" htmlFor="edit-finance-level">Finance level</label><SearchableSelect id="edit-finance-level" name="editFinanceLevel" className="select" defaultValue={editing.financeLevel ?? 'cfo'}><option value="cfo">CFO — approves journals</option><option value="accountant">Accountant — submits for approval</option></SearchableSelect><p className="text-[11px] text-slate-400 mt-1">Accountants' journals and bills wait for the CFO's approval before posting.</p></div>}
           </div>
           <div className="form-group">
             <p className="label">Facility assignments</p>

@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Building2, Save, ToggleLeft, ToggleRight } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { formatCurrency } from '../../utils/helpers';
+import { useSiteBudgets } from '../../lib/facilityFinance';
 
 export default function SiteRules() {
   const { sites, updateSite, getSiteMonthSpend } = useStore();
+  const siteBudgets = useSiteBudgets();
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, { floatLimit: number; pettyCashEnabled: boolean; monthlyBudget: number }>>({});
 
@@ -36,8 +38,10 @@ export default function SiteRules() {
         {sites.map(site => {
           const isEditing = editing === site.id;
           const d = draft[site.id];
-          const monthSpend = getSiteMonthSpend(site.id);
-          const utilPct = site.monthlyBudget > 0 ? Math.round((monthSpend / site.monthlyBudget) * 100) : 0;
+          const fb = siteBudgets.get(site.id);
+          const monthSpend = fb?.yearSpend ?? getSiteMonthSpend(site.id);
+          const annualBudget = fb?.annual ?? site.monthlyBudget;
+          const utilPct = annualBudget > 0 ? Math.round((monthSpend / annualBudget) * 100) : 0;
 
           return (
             <div key={site.id} className="card-hover p-5">
@@ -119,10 +123,10 @@ export default function SiteRules() {
                     />
                   ) : (
                     <>
-                      <p className="text-xl font-bold text-slate-800">{formatCurrency(site.monthlyBudget)}</p>
+                      <p className="text-xl font-bold text-slate-800">{formatCurrency(annualBudget)}</p>
                       <div className="mt-2">
                         <div className="flex justify-between text-xs text-slate-500 mb-1">
-                          <span>{formatCurrency(monthSpend)} spent</span>
+                          <span>{formatCurrency(monthSpend)} spent this year</span>
                           <span>{utilPct}%</span>
                         </div>
                         <div className="w-full bg-slate-200 rounded-full h-1.5">

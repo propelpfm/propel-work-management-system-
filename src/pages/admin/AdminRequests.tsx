@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { Search, Zap, Eye } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { StatusBadge, PriorityBadge } from '../../components/shared/Badges';
+import RequestReferences from '../../components/shared/RequestReferences';
 import { formatCurrency, getSlaStatus } from '../../utils/helpers';
 import type { RequestStatus } from '../../types';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function AdminRequests() {
   const navigate = useNavigate();
@@ -15,7 +17,7 @@ export default function AdminRequests() {
   const { sites } = useStore();
 
   const filtered = requests.filter(r => {
-    const matchSearch = r.requestNumber.toLowerCase().includes(search.toLowerCase()) ||
+    const matchSearch = r.requestNumber.toLowerCase().includes(search.toLowerCase()) || (r.purchaseOrder?.poNumber ?? '').toLowerCase().includes(search.toLowerCase()) ||
       r.description.toLowerCase().includes(search.toLowerCase()) ||
       (r.submittedByName ?? '').toLowerCase().includes(search.toLowerCase());
     const matchStatus = statusFilter === 'all' || r.status === statusFilter;
@@ -41,7 +43,7 @@ export default function AdminRequests() {
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search requests..." className="input pl-9" />
         </div>
-        <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as RequestStatus | 'all')} className="input max-w-44">
+        <SearchableSelect value={statusFilter} onChange={e => setStatusFilter(e.target.value as RequestStatus | 'all')} className="input max-w-44">
           <option value="all">All Statuses</option>
           <option value="REQUEST_CREATED">New</option>
           <option value="PROCUREMENT_REVIEW">Procurement</option>
@@ -51,16 +53,16 @@ export default function AdminRequests() {
           <option value="PAID">Paid</option>
           <option value="REJECTED">Rejected</option>
           <option value="ADMIN_APPROVED">Admin Approved</option>
-        </select>
-        <select value={siteFilter} onChange={e => setSiteFilter(e.target.value)} className="input max-w-44">
+        </SearchableSelect>
+        <SearchableSelect value={siteFilter} onChange={e => setSiteFilter(e.target.value)} className="input max-w-44">
           <option value="all">All Sites</option>
           {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+        </SearchableSelect>
       </div>
 
       {/* Table */}
       <div className="card overflow-hidden">
-        <table className="w-full">
+        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Requests table"><table className="w-full">
           <thead>
             <tr className="border-b border-slate-100">
               <th className="table-header">Request</th>
@@ -69,7 +71,7 @@ export default function AdminRequests() {
               <th className="table-header">Priority</th>
               <th className="table-header">Status</th>
               <th className="table-header">Amount</th>
-              <th className="table-header">SLA</th>
+              <th className="table-header">Service level</th>
               <th className="table-header">Actions</th>
             </tr>
           </thead>
@@ -80,7 +82,7 @@ export default function AdminRequests() {
                 <tr key={req.id} className="table-row">
                   <td className="table-cell">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-brand-600">{req.requestNumber}</span>
+                      <RequestReferences request={req} />
                       {req.isEmergencyBypass && <Zap size={12} className="text-purple-500" />}
                     </div>
                     <p className="text-xs text-slate-400 max-w-48 truncate">{req.description.slice(0, 50)}</p>
@@ -120,7 +122,7 @@ export default function AdminRequests() {
               </td></tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   );

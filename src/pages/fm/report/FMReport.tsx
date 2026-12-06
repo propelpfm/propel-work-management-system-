@@ -5,21 +5,53 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../../store/useStore';
 import { fetchFmReport, saveFmReport } from '../../../lib/db';
+import { ppmToday } from '../../../lib/ppmMonitoring';
+import { slaExpiry, snapshotSLAs } from '../../../lib/slaReporting';
 import {
   PREVIEW_CSS, STATUS_COLOR, STATUSES, calc, currentPeriod, daysIn, dec,
   fullDocument, monthName, money, nextPeriod, n, reportHtml, rollForward, seed, uid,
 } from './model';
-import type { ReportItem, ReportState } from './model';
+import type { ReportItem, ReportState, StackingRow } from './model';
+import { fetchPropertyUnits } from '../../../lib/tenancyRegistry';
+import TenancyRegister from '../../../components/shared/TenancyRegister';
 
-type Tab = 'items' | 'energy' | 'works' | 'money' | 'setup' | 'preview';
+type Tab = 'items' | 'energy' | 'works' | 'money' | 'slas' | 'stacking' | 'setup' | 'preview';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'items', label: 'Report items' },
   { key: 'energy', label: 'Diesel & meter' },
   { key: 'works', label: 'Invoices & works' },
   { key: 'money', label: 'Financials' },
+  { key: 'slas', label: 'Service level agreements' },
+  { key: 'stacking', label: 'Stacking plan' },
   { key: 'setup', label: 'Setup' },
   { key: 'preview', label: 'Preview' },
 ];
+
+// Drafts survive logout/refresh/deploys: every change lands here immediately,
+// then the debounced server save marks it clean. A dirty draft wins on reload.
+const draftKey = (siteId: string, period: string) => `fmr-draft:${siteId}:${period}`;
+const writeDraft = (siteId: string, period: string, S: ReportState, photos: Record<string, string>, dirty: boolean) => {
+  try { localStorage.setItem(draftKey(siteId, period), JSON.stringify({ S, photos, dirty, at: Date.now() })); }
+  catch { try { localStorage.setItem(draftKey(siteId, period), JSON.stringify({ S, photos: {}, dirty, at: Date.now() })); } catch { /* quota */ } }
+};
+const readDraft = (siteId: string, period: string): { S: ReportState; photos: Record<string, string>; dirty: boolean; at: number } | null => {
+  try {
+    const raw = localStorage.getItem(draftKey(siteId, period));
+    if (!raw) return null;
+    const o = JSON.parse(raw) as { S: ReportState; photos: Record<string, string>; dirty: boolean; at: number };
+    return o?.S?.period === period ? o : null;
+  } catch { return null; }
+};
+
+const loadStacking = async (siteId: string): Promise<StackingRow[]> => {
+  const tenants = useStore.getState().tenants;
+  const units = await fetchPropertyUnits(siteId).catch(() => []);
+  return units.map(u => ({
+    floor: u.floor, wing: u.wing, unitType: u.unit_type, areaSqm: u.area_sqm,
+    vacant: !u.current_tenant_id && !u.occupant_label,
+    occupant: u.current_tenant_id ? tenants.find(t => t.id === u.current_tenant_id)?.name ?? '' : u.occupant_label,
+  }));
+};
 
 function shrink(file: File, max = 780, q = 0.62): Promise<string> {
   return new Promise(res => {
@@ -40,7 +72,7 @@ function shrink(file: File, max = 780, q = 0.62): Promise<string> {
 }
 
 export default function FMReport() {
-  const { currentUser, sites, activeSiteId } = useStore();
+  const { currentUser, sites, activeSiteId, facilityVendorSLAs, vendors } = useStore();
   const siteId = activeSiteId ?? currentUser?.siteId;
   const site = sites.find(s => s.id === siteId);
 
@@ -57,20 +89,38 @@ export default function FMReport() {
   const load = useCallback(async (sid: string, period: string) => {
     setStatus('Loading…');
     try {
+      const draft = readDraft(sid, period);
+      if (draft?.dirty) {
+        // Unsaved work from a previous session — restore it and push it up.
+        const stacking = await loadStacking(sid);
+        const merged = { ...draft.S, stacking };
+        setS(merged);
+        setPhotos(draft.photos);
+        void saveFmReport(sid, period, merged as unknown as Record<string, unknown>, draft.photos, currentUser?.id)
+          .then(() => { writeDraft(sid, period, merged, draft.photos, false); setStatus('Saved'); })
+          .catch(() => setStatus('Not saved — back up'));
+        return;
+      }
       const row = await fetchFmReport(sid, period);
+      const stacking = await loadStacking(sid);
       if (row) {
-        const merged = { ...seed(site?.name ?? '', currentUser?.name ?? '', period), ...(row.payload as Partial<ReportState>) } as ReportState;
+        const merged = { ...seed(site?.name ?? '', currentUser?.name ?? '', period), ...(row.payload as Partial<ReportState>), stacking } as ReportState;
         setS(merged);
         setPhotos(row.photos);
+        writeDraft(sid, period, merged, row.photos, false);
+      } else if (draft) {
+        setS({ ...draft.S, stacking });
+        setPhotos(draft.photos);
       } else {
-        setS(seed(site?.name ?? '', currentUser?.name ?? '', period));
+        const registry = useStore.getState();
+        setS({ ...seed(site?.name ?? '', currentUser?.name ?? '', period), slas: snapshotSLAs(registry.facilityVendorSLAs, registry.vendors, sid), slaAsOf: ppmToday(), stacking });
         setPhotos({});
       }
       setStatus('Saved');
     } catch {
       setStatus('Could not load — check connection');
     }
-  }, [site?.name, currentUser?.name]);
+  }, [site?.name, currentUser?.name, currentUser?.id]);
 
   useEffect(() => { if (siteId) void load(siteId, currentPeriod()); }, [siteId, load]);
 
@@ -80,7 +130,7 @@ export default function FMReport() {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       void saveFmReport(siteId, next.period, next as unknown as Record<string, unknown>, nextPhotos, currentUser?.id)
-        .then(() => setStatus('Saved'))
+        .then(() => { writeDraft(siteId, next.period, next, nextPhotos, false); setStatus('Saved'); })
         .catch(() => setStatus('Not saved — back up'));
     }, 700);
   }, [siteId, currentUser?.id]);
@@ -91,11 +141,12 @@ export default function FMReport() {
       if (!prev) return prev;
       const draft = structuredClone(prev);
       fn(draft);
+      if (siteId) writeDraft(siteId, draft.period, draft, nextPhotos ?? photos, true);
       scheduleSave(draft, nextPhotos ?? photos);
       return draft;
     });
     if (nextPhotos) setPhotos(nextPhotos);
-  }, [photos, scheduleSave]);
+  }, [photos, scheduleSave, siteId]);
 
   const setPeriod = (period: string) => {
     if (!siteId || !S) return;
@@ -155,7 +206,7 @@ export default function FMReport() {
   function EditTable<T extends { id: string }>(props: { cols: Col[]; rows: T[]; onChange: (rows: T[]) => void; onAdd: () => void; addLabel: string }) {
     return (
       <div>
-        <table className="w-full text-sm">
+        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Editable report rows"><table className="w-full text-sm">
           <thead><tr className="border-b border-slate-200">{props.cols.map(c => <th key={c.key} className="text-left text-xs font-semibold text-slate-500 px-1.5 py-1">{c.label}</th>)}<th className="w-8" /></tr></thead>
           <tbody>
             {props.rows.map(r => (
@@ -174,7 +225,7 @@ export default function FMReport() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         <div className="flex gap-2 mt-2.5 flex-wrap">
           <button type="button" onClick={props.onAdd} className="btn-secondary text-xs py-1">{`+ ${props.addLabel}`}</button>
         </div>
@@ -188,6 +239,7 @@ export default function FMReport() {
     if (!confirm(`Roll forward to ${monthName(nextPeriod(S.period))}?\n\nStatuses, wording, vendors and outstanding works are kept so you can edit them.\nDaily readings, photos and this month's invoices are cleared, and closing balances become the new opening balances.`)) return;
     const next = rollForward(S);
     setS(next); setPhotos({}); setOpenIds(new Set());
+    if (siteId) writeDraft(siteId, next.period, next, {}, true);
     scheduleSave(next, {});
   };
 
@@ -207,22 +259,34 @@ export default function FMReport() {
       try {
         const o = JSON.parse(String(fr.result)) as { S: ReportState; photos: Record<string, string> };
         if (!o?.S?.period) throw new Error('bad file');
-        setS({ ...seed(site?.name ?? '', currentUser?.name ?? ''), ...o.S });
+        const restored = { ...seed(site?.name ?? '', currentUser?.name ?? ''), ...o.S } as ReportState;
+        setS(restored);
         setPhotos(o.photos ?? {});
-        scheduleSave(o.S, o.photos ?? {});
+        if (siteId) writeDraft(siteId, restored.period, restored, o.photos ?? {}, true);
+        scheduleSave(restored, o.photos ?? {});
         alert('Restored.');
       } catch { alert('That file could not be read.'); }
     };
     fr.readAsText(file);
   };
 
-  const print = () => {
+  const print = async () => {
     if (!S) return;
+    const stacking = siteId ? await loadStacking(siteId) : S.stacking;
+    const doc = { ...S, stacking };
+    setS(doc);
     const w = window.open('', '_blank');
     if (!w) { alert('Allow pop-ups to export the PDF.'); return; }
-    w.document.write(fullDocument(S, photos));
+    w.document.write(fullDocument(doc, photos));
     w.document.close();
     setTimeout(() => { w.focus(); w.print(); }, 350);
+  };
+
+  // Leaving the stacking tab re-snapshots the plan so edits print immediately.
+  const switchTab = (t: Tab) => {
+    if (tab === 'stacking' && t !== 'stacking' && siteId)
+      void loadStacking(siteId).then(stacking => setS(prev => (prev ? { ...prev, stacking } : prev)));
+    setTab(t);
   };
 
   /* ---------- render ---------- */
@@ -278,9 +342,9 @@ export default function FMReport() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b flex-wrap" style={{ borderColor: 'var(--gh-border)' }}>
-        {TABS.map(t => (
-          <button key={t.key} onClick={() => setTab(t.key)}
+      <div className="section-tabs flex gap-1 border-b flex-wrap" style={{ borderColor: 'var(--gh-border)' }}>
+        {TABS.filter(t => t.key !== 'stacking' || (S.stacking?.length ?? 0) > 0).map(t => (
+          <button key={t.key} onClick={() => switchTab(t.key)}
             className={`px-3 py-2 text-xs font-semibold transition-colors ${tab === t.key ? 'border-b-2' : 'text-slate-400 hover:text-slate-600'}`}
             style={tab === t.key ? { borderColor: 'var(--acc)', color: 'var(--green)' } : undefined}>
             {t.label}
@@ -397,13 +461,13 @@ export default function FMReport() {
             <div className="card p-5">
               <h2 className="section-title">Diesel tank</h2>
               <p className="text-xs text-slate-400 mb-3">Enter the level you read each day. Blank days repeat the day before. Add litres and rate on a restock day.</p>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 mb-3">
                 {numField('Opening stock (litres)', S.diesel.open, v => mutate(d => { d.diesel.open = v; }))}
                 {numField('Budget (litres)', S.diesel.budLtr, v => mutate(d => { d.diesel.budLtr = v; }))}
                 {numField('Budget rate (₦/litre)', S.diesel.budRate, v => mutate(d => { d.diesel.budRate = v; }))}
                 {numField('Costing rate (₦/litre)', S.diesel.costRate, v => mutate(d => { d.diesel.costRate = v; }))}
               </div>
-              <div className="max-h-[480px] overflow-auto border border-slate-100 rounded-lg">
+              <div className="tbl-wrap max-h-[480px] overflow-auto border border-slate-100 rounded-lg" tabIndex={0} role="region" aria-label="Daily energy readings">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-white"><tr className="border-b border-slate-200"><th className="text-left text-xs font-semibold text-slate-500 px-2 py-1.5">Day</th><th className="text-left text-xs font-semibold text-slate-500 px-2 py-1.5">Level (L)</th><th className="text-left text-xs font-semibold text-slate-500 px-2 py-1.5">Bought (L)</th><th className="text-left text-xs font-semibold text-slate-500 px-2 py-1.5">₦/L</th></tr></thead>
                   <tbody>
@@ -425,7 +489,7 @@ export default function FMReport() {
             <div className="card p-5">
               <h2 className="section-title">Grid meter</h2>
               <p className="text-xs text-slate-400 mb-3">Prepaid meter balance each day, plus any units bought.</p>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mb-3">
                 {numField('Opening reading (kWh)', S.grid.open, v => mutate(d => { d.grid.open = v; }))}
                 {numField('Budget (kWh)', S.grid.budKwh, v => mutate(d => { d.grid.budKwh = v; }))}
                 {numField('Rate (₦/kWh)', S.grid.rate, v => mutate(d => { d.grid.rate = v; }))}
@@ -433,7 +497,7 @@ export default function FMReport() {
                 {numField('Budget amount (₦)', S.grid.budAmt, v => mutate(d => { d.grid.budAmt = v; }))}
                 {numField('VAT rate', S.grid.vat, v => mutate(d => { d.grid.vat = v; }))}
               </div>
-              <div className="max-h-[480px] overflow-auto border border-slate-100 rounded-lg">
+              <div className="tbl-wrap max-h-[480px] overflow-auto border border-slate-100 rounded-lg" tabIndex={0} role="region" aria-label="Daily energy readings">
                 <table className="w-full text-sm">
                   <thead className="sticky top-0 bg-white"><tr className="border-b border-slate-200"><th className="text-left text-xs font-semibold text-slate-500 px-2 py-1.5">Day</th><th className="text-left text-xs font-semibold text-slate-500 px-2 py-1.5">Meter (kWh)</th><th className="text-left text-xs font-semibold text-slate-500 px-2 py-1.5">Bought (kWh)</th></tr></thead>
                   <tbody>
@@ -469,7 +533,7 @@ export default function FMReport() {
             <div className="card p-5">
               <h2 className="section-title mb-1">Last month, for comparison</h2>
               <p className="text-xs text-slate-400 mb-3">Filled in automatically when you press "Start next month".</p>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {numField('Diesel consumed (litres)', S.prev.diesel, v => mutate(d => { d.prev.diesel = v; }))}
                 {numField('Grid consumed (kWh)', S.prev.grid, v => mutate(d => { d.prev.grid = v; }))}
                 {numField('Total energy cost (₦)', S.prev.total, v => mutate(d => { d.prev.total = v; }))}
@@ -522,7 +586,7 @@ export default function FMReport() {
           <div className="alert-info">Closing balances calculate themselves. Enter the opening balances and the payments made.</div>
           <div className="card p-5">
             <h2 className="section-title mb-3">Company account</h2>
-            <div className="grid grid-cols-2 gap-3 mb-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
               {numField('Opening balance (₦)', S.money.openCo, v => mutate(d => { d.money.openCo = v; }))}
             </div>
             <EditTable
@@ -538,7 +602,7 @@ export default function FMReport() {
           </div>
           <div className="card p-5">
             <h2 className="section-title mb-3">Petty cash</h2>
-            <div className="grid grid-cols-2 gap-3 mb-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
               {numField('Opening balance (₦)', S.money.openPc, v => mutate(d => { d.money.openPc = v; }))}
               {numField('Petty cash requested (₦)', S.money.pcReq, v => mutate(d => { d.money.pcReq = v; }))}
             </div>
@@ -558,6 +622,19 @@ export default function FMReport() {
       )}
 
       {/* ============ SETUP ============ */}
+      {tab === 'slas' && <section className="card p-5 space-y-4">
+        <div className="flex flex-wrap justify-between items-start gap-3"><div><h2 className="section-title">SLAs</h2><p className="text-xs text-slate-500 mt-1">Agreement snapshot as of {S.slaAsOf || 'not recorded'} · Nigeria time. Refresh before issuing this report; previously saved snapshots are retained until you refresh.</p></div><button type="button" className="btn-secondary" onClick={() => mutate(d => { d.slas = snapshotSLAs(facilityVendorSLAs, vendors, siteId ?? ''); d.slaAsOf = ppmToday(); })}>Refresh from SLA register</button></div>
+        <p className="text-xs text-slate-500">Green: more than 60 days · Amber: 0–60 days · Red: expired · Missing dates remain unclassified.</p>
+        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Client report SLA agreements"><table className="w-full text-sm"><thead><tr>{['Vendor name', 'Service category', 'Start date', 'Expiration date', 'Days left'].map(label => <th key={label} className="table-header">{label}</th>)}</tr></thead><tbody>{(S.slas ?? []).map(sla => { const expiry = slaExpiry(sla.expiryDate, S.slaAsOf ?? ''); return <tr key={sla.id} className="table-row"><td className="table-cell">{sla.vendorName}</td><td className="table-cell">{sla.category}</td><td className="table-cell">{sla.startDate || '—'}</td><td className="table-cell">{sla.expiryDate || '—'}</td><td className={`table-cell font-semibold ${expiry.className}`}>{expiry.label}</td></tr>; })}{!S.slas?.length && <tr><td colSpan={5} className="table-cell text-slate-500">No SLA agreements recorded in this report. Use Refresh to import this facility’s current register.</td></tr>}</tbody></table></div>
+      </section>}
+
+      {tab === 'stacking' && (
+        <div className="space-y-4">
+          <div className="alert-info">Maintain this building's stacking plan here — register units, update occupants and lettable areas, and link tenants. The plan prints as its own page in this report, right after Service level agreements, and refreshes from what you save here.</div>
+          {siteId && <TenancyRegister key={siteId} siteId={siteId} />}
+        </div>
+      )}
+
       {tab === 'setup' && (
         <div className="space-y-5">
           <div className="card p-5">
@@ -591,7 +668,7 @@ export default function FMReport() {
           <div className="card p-5">
             <h2 className="section-title mb-1">Recurring maintenance lines</h2>
             <p className="text-xs text-slate-400 mb-3">Listed at the end of the checklist with no tick, exactly as in your current report.</p>
-            <table className="w-full text-sm">
+            <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Recurring maintenance lines"><table className="w-full text-sm">
               <tbody>
                 {S.recurring.map((r, i) => (
                   <tr key={i} className="border-b border-slate-100">
@@ -600,7 +677,7 @@ export default function FMReport() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
             <button type="button" className="btn-secondary text-xs py-1 mt-2" onClick={() => mutate(d => { d.recurring.push(''); })}>+ Add line</button>
           </div>
           <div className="card p-5">

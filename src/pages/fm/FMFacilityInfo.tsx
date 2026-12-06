@@ -3,10 +3,14 @@ import { Building2, MapPin, Pencil, Zap } from 'lucide-react';
 import { useStore, reportSaveError } from '../../store/useStore';
 import { formatCurrency } from '../../utils/helpers';
 import { FACILITY_TYPES, type FacilityType } from '../../types';
+import { useSiteBudgets } from '../../lib/facilityFinance';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function FMFacilityInfo() {
   const { currentUser, sites, users, activeSiteId, updateSite, getSiteMonthSpend } = useStore();
+  const siteBudgets = useSiteBudgets();
   const site = sites.find(s => s.id === (activeSiteId ?? currentUser?.siteId));
+  const fb = site ? siteBudgets.get(site.id) : undefined;
   const fm = users.find(u => u.id === site?.contactName || u.siteId === site?.id && u.role === 'facility_manager');
   const technicians = users.filter(u => u.role === 'technician' && u.siteId === site?.id);
   const [editing, setEditing] = useState(false);
@@ -65,7 +69,7 @@ export default function FMFacilityInfo() {
           <h2 className="section-title">Edit facility information</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="form-group"><label className="label">Facility name</label><input className="input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required /></div>
-            <div className="form-group"><label className="label">Facility type</label><select className="select" value={form.siteType} onChange={e => setForm(f => ({ ...f, siteType: e.target.value as FacilityType }))} required>{FACILITY_TYPES.map(type => <option key={type} value={type}>{type}</option>)}</select></div>
+            <div className="form-group"><label className="label">Facility type</label><SearchableSelect className="select" value={form.siteType} onChange={e => setForm(f => ({ ...f, siteType: e.target.value as FacilityType }))} required>{FACILITY_TYPES.map(type => <option key={type} value={type}>{type}</option>)}</SearchableSelect></div>
             <div className="form-group"><label className="label">Site area</label><input className="input" value={form.size} onChange={e => setForm(f => ({ ...f, size: e.target.value }))} /></div>
             <div className="form-group md:col-span-3"><label className="label">Address</label><input className="input" value={form.address} onChange={e => setForm(f => ({ ...f, address: e.target.value }))} required /></div>
             <div className="form-group"><label className="label">Floors</label><input className="input" value={form.floors} onChange={e => setForm(f => ({ ...f, floors: e.target.value }))} /></div>
@@ -74,7 +78,7 @@ export default function FMFacilityInfo() {
             <div className="form-group"><label className="label">Contact name</label><input className="input" value={form.contactName} onChange={e => setForm(f => ({ ...f, contactName: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Contact phone</label><input className="input" value={form.contactPhone} onChange={e => setForm(f => ({ ...f, contactPhone: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Contact email</label><input className="input" type="email" value={form.contactEmail} onChange={e => setForm(f => ({ ...f, contactEmail: e.target.value }))} /></div>
-            <div className="form-group"><label className="label">Electricity billing</label><select className="select" value={form.electricityBilling} onChange={e => setForm(f => ({ ...f, electricityBilling: e.target.value as 'postpaid' | 'prepaid' | 'none' }))}><option value="postpaid">Postpaid</option><option value="prepaid">Prepaid</option><option value="none">None</option></select></div>
+            <div className="form-group"><label className="label">Electricity billing</label><SearchableSelect className="select" value={form.electricityBilling} onChange={e => setForm(f => ({ ...f, electricityBilling: e.target.value as 'postpaid' | 'prepaid' | 'none' }))}><option value="postpaid">Postpaid</option><option value="prepaid">Prepaid</option><option value="none">None</option></SearchableSelect></div>
             <div className="form-group"><label className="label">Meter/account number</label><input className="input" value={form.meterAccountNo} onChange={e => setForm(f => ({ ...f, meterAccountNo: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Emergency contact</label><input className="input" value={form.emergencyContact} onChange={e => setForm(f => ({ ...f, emergencyContact: e.target.value }))} /></div>
             <div className="form-group"><label className="label">Security desk</label><input className="input" value={form.securityDesk} onChange={e => setForm(f => ({ ...f, securityDesk: e.target.value }))} /></div>
@@ -106,10 +110,10 @@ export default function FMFacilityInfo() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Kpi label="Annual budget" value={formatCurrency(site.monthlyBudget)} icon={<Zap size={14} />} />
-        <Kpi label="Spent this month" value={formatCurrency(getSiteMonthSpend(site.id))} icon={<Zap size={14} />} />
+        <Kpi label="Annual budget" value={formatCurrency(fb?.annual ?? site.monthlyBudget)} icon={<Zap size={14} />} />
+        <Kpi label="Spent this year" value={formatCurrency(fb?.yearSpend ?? getSiteMonthSpend(site.id))} icon={<Zap size={14} />} />
         <Kpi label="Float limit" value={formatCurrency(site.floatLimit)} icon={<Zap size={14} />} />
-        <Kpi label="SLA expiry" value={site.slaExpiryDate} icon={<Zap size={14} />} />
+        <Kpi label="Agreement expiry" value={site.slaExpiryDate} icon={<Zap size={14} />} />
       </div>
     </div>
   );

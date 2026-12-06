@@ -3,15 +3,18 @@ import { useNavigate } from 'react-router-dom';
 import { FileText, Eye } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { StatusBadge, PriorityBadge } from '../../components/shared/Badges';
+import RequestReferences from '../../components/shared/RequestReferences';
 import { formatCurrency, formatDate, getSlaStatus } from '../../utils/helpers';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function ProcurementQueue() {
   const navigate = useNavigate();
   const { currentUser, requests, generatePO, updateRequestStatus } = useStore();
   const [generatingId, setGeneratingId] = useState<string | null>(null);
+  const [history, setHistory] = useState(false);
 
   const queueRequests = requests.filter(r =>
-    r.status === 'REQUEST_CREATED' || r.status === 'PROCUREMENT_REVIEW'
+    history || r.status === 'REQUEST_CREATED' || r.status === 'PROCUREMENT_REVIEW'
   );
 
   const handleAccept = (e: React.MouseEvent, reqId: string) => {
@@ -28,13 +31,19 @@ export default function ProcurementQueue() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="page-title">Procurement queue</h1>
-        <p className="page-subtitle">{queueRequests.length} requests awaiting action</p>
+      <div className="flex items-end justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="page-title">Procurement queue</h1>
+          <p className="page-subtitle">{history ? `${queueRequests.length} requests — full history` : `${queueRequests.length} requests awaiting action`}</p>
+        </div>
+        <SearchableSelect className="select w-auto" value={history ? 'all' : 'pending'} onChange={e => setHistory(e.target.value === 'all')} aria-label="Queue filter">
+          <option value="pending">Pending action</option>
+          <option value="all">All requests (history)</option>
+        </SearchableSelect>
       </div>
 
       <div className="card overflow-hidden">
-        <table className="w-full">
+        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Procurement queue table"><table className="w-full">
           <thead>
             <tr className="border-b border-slate-100">
               <th className="table-header">Request</th>
@@ -42,7 +51,7 @@ export default function ProcurementQueue() {
               <th className="table-header">Vendor / invoice</th>
               <th className="table-header">Priority</th>
               <th className="table-header">Status</th>
-              <th className="table-header">SLA</th>
+              <th className="table-header">Service level</th>
               <th className="table-header">Actions</th>
             </tr>
           </thead>
@@ -52,7 +61,7 @@ export default function ProcurementQueue() {
               return (
                 <tr key={req.id} className="table-row">
                   <td className="table-cell">
-                    <div className="font-bold text-brand-600 text-xs font-mono">{req.requestNumber}</div>
+                    <RequestReferences request={req} />
                     <div className="text-xs text-slate-600 max-w-xs truncate font-medium mt-0.5">{req.description.slice(0, 55)}</div>
                     {req.internalNote && <div className="text-[11px] text-amber-700 max-w-xs truncate mt-0.5" title={req.internalNote}>FM note: {req.internalNote}</div>}
                     <div className="text-xs text-slate-400 mt-0.5">{formatDate(req.createdAt)}</div>
@@ -81,7 +90,7 @@ export default function ProcurementQueue() {
                       )}
                       {req.status === 'PROCUREMENT_REVIEW' && (
                         <button onClick={e => void handleGeneratePO(e, req.id)} disabled={generatingId === req.id} className="px-2.5 py-1 bg-brand-600 text-white text-xs font-bold rounded-lg hover:bg-brand-700 flex items-center gap-1 transition-colors disabled:opacity-50">
-                          <FileText size={11} /> {generatingId === req.id ? 'Generating…' : 'Gen PO'}
+                          <FileText size={11} /> {generatingId === req.id ? 'Processing…' : req.purchaseOrder ? 'Resubmit same PO' : 'Gen PO'}
                         </button>
                       )}
                     </div>
@@ -101,7 +110,7 @@ export default function ProcurementQueue() {
               </td></tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   );

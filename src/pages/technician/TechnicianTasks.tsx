@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle, ClipboardList, Wrench } from 'lucide-react';
-import { useStore } from '../../store/useStore';
+import { useStore, reportSaveError } from '../../store/useStore';
 import { formatDate } from '../../utils/helpers';
 
 export default function TechnicianTasks() {
@@ -14,7 +14,7 @@ export default function TechnicianTasks() {
   const complete = (id: string, frequencyMonths: number, nextDueDate: string) => {
     const next = new Date(nextDueDate);
     next.setMonth(next.getMonth() + frequencyMonths);
-    void updatePPMSchedule(id, { status: 'completed', lastCompletedDate: new Date().toISOString().slice(0, 10), nextDueDate: next.toISOString().slice(0, 10) });
+    void updatePPMSchedule(id, { status: 'completed', lastCompletedDate: new Date().toISOString().slice(0, 10), nextDueDate: next.toISOString().slice(0, 10) }).catch(reportSaveError);
   };
 
   return (

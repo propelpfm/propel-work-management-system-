@@ -30,15 +30,20 @@ const SupervisorApprovals = lazy(() => import('./pages/supervisor/SupervisorAppr
 const SiteRules = lazy(() => import('./pages/supervisor/SiteRules'));
 const PPMRegistry = lazy(() => import('./pages/supervisor/PPMRegistry'));
 const ChecklistBuilder = lazy(() => import('./pages/supervisor/ChecklistBuilder'));
+const ChecklistCompliance = lazy(() => import('./pages/shared/ChecklistCompliance'));
 const FacilitiesManagement = lazy(() => import('./pages/shared/FacilitiesManagement'));
 const PeopleRegistry = lazy(() => import('./pages/shared/PeopleRegistry'));
 
 const FinanceDashboard = lazy(() => import('./pages/finance/FinanceDashboard'));
 const FinanceLedger = lazy(() => import('./pages/finance/FinanceLedger'));
 const FinancePettyCash = lazy(() => import('./pages/finance/FinancePettyCash'));
+const FinanceAdminRequests = lazy(() => import('./pages/shared/FinanceAdminRequests'));
 const PaymentQueue = lazy(() => import('./pages/finance/PaymentQueue'));
 const TreasuryLedger = lazy(() => import('./pages/finance/TreasuryLedger'));
 const Reconciliation = lazy(() => import('./pages/finance/Reconciliation'));
+const FinanceVendors = lazy(() => import('./pages/finance/FinanceVendors'));
+const FinanceCompanyBudget = lazy(() => import('./pages/finance/FinanceCompanyBudget'));
+const FinanceTeamAccess = lazy(() => import('./pages/finance/FinanceTeamAccess'));
 
 const TechnicianDashboard = lazy(() => import('./pages/technician/TechnicianDashboard'));
 const TechnicianTasks = lazy(() => import('./pages/technician/TechnicianTasks'));
@@ -55,9 +60,13 @@ const AdminTreasury = lazy(() => import('./pages/admin/AdminTreasury'));
 const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
 const AdminVendors = lazy(() => import('./pages/admin/AdminVendors'));
 const IctDashboard = lazy(() => import('./pages/ict/IctDashboard'));
+const IctSystemHealth = lazy(() => import('./pages/ict/IctSystemHealth'));
+const IctDataExport = lazy(() => import('./pages/ict/IctDataExport'));
 
 const RequestDetail = lazy(() => import('./pages/shared/RequestDetail'));
 const SupportTickets = lazy(() => import('./pages/shared/SupportTickets'));
+const FormLibrary = lazy(() => import('./pages/shared/FormLibrary'));
+const FormFill = lazy(() => import('./pages/shared/FormFill'));
 import AutoUpdate from './components/shared/AutoUpdate';
 import SaveErrorToast from './components/shared/SaveErrorToast';
 import InstallPrompt from './components/shared/InstallPrompt';
@@ -165,11 +174,13 @@ export default function App() {
         }>
           <Route index element={<SupervisorDashboard />} />
           <Route path="approvals" element={<SupervisorApprovals />} />
+          <Route path="incidents" element={<FMIncidents />} />
+          <Route path="checklist-compliance" element={<div className="space-y-5"><div><h1 className="page-title">Checklist compliance</h1><p className="page-subtitle">Read-only submission oversight by facility</p></div><div className="card p-5"><ChecklistCompliance /></div></div>} />
           <Route path="sites" element={<SiteRules />} />
           <Route path="ppm" element={<PPMRegistry />} />
           <Route path="facilities" element={<FacilitiesManagement />} />
           <Route path="people" element={<PeopleRegistry />} />
-          <Route path="technicians" element={<FMTechnicians />} />
+          <Route path="technicians" element={<Navigate to="../people?manage=technicians" replace />} />
           <Route path="checklist-builder" element={<ChecklistBuilder />} />
         </Route>
 
@@ -182,8 +193,12 @@ export default function App() {
           <Route path="payments" element={<PaymentQueue />} />
           <Route path="receipts" element={<PaymentQueue />} />
           <Route path="petty-cash" element={<FinancePettyCash />} />
+          <Route path="administrative-requests" element={<FinanceAdminRequests />} />
           <Route path="treasury" element={<TreasuryLedger />} />
           <Route path="recon" element={<Reconciliation />} />
+          <Route path="vendors" element={<FinanceVendors />} />
+          <Route path="company-budget" element={<FinanceCompanyBudget />} />
+          <Route path="team-access" element={<FinanceTeamAccess />} />
         </Route>
 
         {/* Admin */}
@@ -193,6 +208,7 @@ export default function App() {
           <Route index element={<AdminAnalytics />} />
           <Route path="requests" element={<AdminRequests />} />
           <Route path="audit" element={<AdminAuditLog />} />
+          <Route path="administrative-requests" element={<FinanceAdminRequests />} />
           <Route path="treasury" element={<AdminTreasury />} />
           <Route path="reports" element={<AdminReports />} />
           <Route path="vendors" element={<AdminVendors />} />
@@ -201,7 +217,7 @@ export default function App() {
           <Route path="sites" element={<SiteRules />} />
           <Route path="ppm" element={<PPMRegistry />} />
           <Route path="people" element={<PeopleRegistry />} />
-          <Route path="technicians" element={<FMTechnicians />} />
+          <Route path="technicians" element={<Navigate to="../people?manage=technicians" replace />} />
           <Route path="users" element={<AdminUsers />} />
           <Route path="checklist-builder" element={<ChecklistBuilder />} />
         </Route>
@@ -215,7 +231,16 @@ export default function App() {
           <Route path="people" element={<PeopleRegistry />} />
           <Route path="facilities" element={<FacilitiesManagement />} />
           <Route path="sites" element={<SiteRules />} />
-          <Route path="checklist-builder" element={<ChecklistBuilder />} />
+          <Route path="system" element={<IctSystemHealth />} />
+          <Route path="data-export" element={<IctDataExport />} />
+        </Route>
+
+        {/* Company forms & templates — accessible to all authenticated roles */}
+        <Route path="/forms" element={
+          <ProtectedRoute><Layout /></ProtectedRoute>
+        }>
+          <Route index element={<FormLibrary />} />
+          <Route path="fill/:key" element={<FormFill />} />
         </Route>
 
         {/* Support tickets — accessible to all authenticated roles */}

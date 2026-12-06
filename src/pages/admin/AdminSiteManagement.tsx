@@ -1,19 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { Building2, MapPin, Phone, Calendar, AlertTriangle, CheckCircle, TrendingUp, Layers, ChevronRight, DollarSign, Pencil, Plus, XCircle } from 'lucide-react';
+import { Building2, MapPin, Phone, Calendar, AlertTriangle, CheckCircle, TrendingUp, Layers, ChevronRight, DollarSign, Pencil, XCircle } from 'lucide-react';
 import { useStore, reportSaveError } from '../../store/useStore';
 import { formatCurrency, formatDate, titleCase } from '../../utils/helpers';
+import { useSiteBudgets } from '../../lib/facilityFinance';
 import { FACILITY_TYPES, type Site } from '../../types';
-
-const EMPTY_SITE = (): Site => ({
-  id: crypto.randomUUID(), name: '', address: '', size: '', contactName: '', contactPhone: '', contactEmail: '',
-  pettyCashEnabled: false, floatLimit: 0, monthlyBudget: 0, currentMonthSpend: 0, slaExpiryDate: '',
-  siteType: 'Full commercial building — multiple floors', floors: '', units: '', scope: '',
-  electricityBilling: 'postpaid', meterAccountNo: '', emergencyContact: '', securityDesk: '',
-  status: 'healthy', createdAt: new Date().toISOString(),
-});
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function AdminSiteManagement() {
   const { sites, saveSite, getSiteMonthSpend } = useStore();
+  const siteBudgets = useSiteBudgets();
+  const siteBudgetOf = (site: Site) => siteBudgets.get(site.id)?.annual ?? site.monthlyBudget;
+  const siteSpendOf = (site: Site) => siteBudgets.get(site.id)?.yearSpend ?? getSiteMonthSpend(site.id);
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<Site | null>(null);
   const [saving, setSaving] = useState(false);
@@ -44,9 +41,9 @@ export default function AdminSiteManagement() {
 
   const selectedSite = sites.find(s => s.id === selected);
   const slaExpiredSites = sites.filter(s => new Date(s.slaExpiryDate) < new Date());
-  const totalBudget = sites.reduce((s, x) => s + x.monthlyBudget, 0);
-  const totalSpend = sites.reduce((s, x) => s + getSiteMonthSpend(x.id), 0);
-  const overallPct = Math.round((totalSpend / totalBudget) * 100);
+  const totalBudget = sites.reduce((s, x) => s + siteBudgetOf(x), 0);
+  const totalSpend = sites.reduce((s, x) => s + siteSpendOf(x), 0);
+  const overallPct = totalBudget > 0 ? Math.round((totalSpend / totalBudget) * 100) : null;
 
   return (
     <div className="space-y-6">
@@ -60,17 +57,16 @@ export default function AdminSiteManagement() {
             <p className="text-white/60 text-sm mt-1 font-medium">{sites.length} facility sites across your network</p>
           </div>
           <div className="flex gap-3 items-start">
-            <button onClick={() => setEditing(EMPTY_SITE())} className="btn-white-glass"><Plus size={14} />New site</button>
             <div className="text-center px-4 py-2 rounded-2xl border border-white/20 bg-white/10 backdrop-blur">
               <p className="text-2xl font-black text-white animate-count-up">{sites.length}</p>
               <p className="text-white/60 text-[11px] font-semibold mt-0.5">Total Sites</p>
             </div>
             <div className="text-center px-4 py-2 rounded-2xl border border-white/20 bg-white/10 backdrop-blur">
               <p className={`text-2xl font-black animate-count-up ${slaExpiredSites.length > 0 ? 'text-red-300' : 'text-emerald-300'}`}>{slaExpiredSites.length}</p>
-              <p className="text-white/60 text-[11px] font-semibold mt-0.5">SLA Expired</p>
+              <p className="text-white/60 text-[11px] font-semibold mt-0.5">Agreement expired</p>
             </div>
             <div className="text-center px-4 py-2 rounded-2xl border border-white/20 bg-white/10 backdrop-blur">
-              <p className="text-2xl font-black text-white animate-count-up">{overallPct}%</p>
+              <p className="text-2xl font-black text-white animate-count-up">{overallPct === null ? '—' : `${overallPct}%`}</p>
               <p className="text-white/60 text-[11px] font-semibold mt-0.5">Budget Used</p>
             </div>
           </div>
@@ -89,7 +85,7 @@ export default function AdminSiteManagement() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="form-group"><label className="label">Facility name</label><input name="name" className="input" defaultValue={editing.name} required /></div>
             <div className="form-group"><label className="label">Address</label><input name="address" className="input" defaultValue={editing.address} required /></div>
-            <div className="form-group"><label className="label">Facility type</label><select name="siteType" className="select" defaultValue={editing.siteType}>{FACILITY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</select></div>
+            <div className="form-group"><label className="label">Facility type</label><SearchableSelect name="siteType" className="select" defaultValue={editing.siteType}>{FACILITY_TYPES.map(t => <option key={t} value={t}>{t}</option>)}</SearchableSelect></div>
             <div className="form-group"><label className="label">Size</label><input name="size" className="input" defaultValue={editing.size} placeholder="e.g. 12 floors · 48 units" /></div>
             <div className="form-group"><label className="label">Floors / levels</label><input name="floors" className="input" defaultValue={editing.floors} placeholder="e.g. Basement, Ground Floor, First Floor" /></div>
             <div className="form-group"><label className="label">Units</label><input name="units" className="input" defaultValue={editing.units} /></div>
@@ -99,12 +95,12 @@ export default function AdminSiteManagement() {
             <div className="form-group"><label className="label">Contact email</label><input name="contactEmail" type="email" className="input" defaultValue={editing.contactEmail} /></div>
             <div className="form-group"><label className="label">Annual budget (₦)</label><input name="monthlyBudget" type="number" min="0" className="input" defaultValue={editing.monthlyBudget || ''} /></div>
             <div className="form-group"><label className="label">Petty cash float limit (₦)</label><input name="floatLimit" type="number" min="0" className="input" defaultValue={editing.floatLimit || ''} /></div>
-            <div className="form-group"><label className="label">SLA expiry date</label><input name="slaExpiryDate" type="date" className="input" defaultValue={editing.slaExpiryDate?.slice(0, 10)} /></div>
-            <div className="form-group"><label className="label">Electricity billing</label><select name="electricityBilling" className="select" defaultValue={editing.electricityBilling}><option value="postpaid">Postpaid</option><option value="prepaid">Prepaid</option><option value="none">None</option></select></div>
+            <div className="form-group"><label className="label">Service level agreement expiry date</label><input name="slaExpiryDate" type="date" className="input" defaultValue={editing.slaExpiryDate?.slice(0, 10)} /></div>
+            <div className="form-group"><label className="label">Electricity billing</label><SearchableSelect name="electricityBilling" className="select" defaultValue={editing.electricityBilling}><option value="postpaid">Postpaid</option><option value="prepaid">Prepaid</option><option value="none">None</option></SearchableSelect></div>
             <div className="form-group"><label className="label">Meter / account no.</label><input name="meterAccountNo" className="input" defaultValue={editing.meterAccountNo} /></div>
             <div className="form-group"><label className="label">Emergency contact</label><input name="emergencyContact" className="input" defaultValue={editing.emergencyContact} /></div>
             <div className="form-group"><label className="label">Security desk</label><input name="securityDesk" className="input" defaultValue={editing.securityDesk} /></div>
-            <div className="form-group"><label className="label">Status</label><select name="status" className="select" defaultValue={editing.status}><option value="healthy">Healthy</option><option value="watch">Watch</option><option value="overspent">Overspent</option><option value="inactive">Inactive</option></select></div>
+            <div className="form-group"><label className="label">Status</label><SearchableSelect name="status" className="select" defaultValue={editing.status}><option value="healthy">Healthy</option><option value="watch">Watch</option><option value="overspent">Overspent</option><option value="inactive">Inactive</option></SearchableSelect></div>
             <div className="form-group flex items-end pb-1"><label className="flex items-center gap-2 text-sm font-semibold text-slate-700"><input name="pettyCash" type="checkbox" className="w-4 h-4" defaultChecked={editing.pettyCashEnabled} />Petty cash enabled</label></div>
           </div>
           <button className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save facility'}</button>
@@ -119,7 +115,7 @@ export default function AdminSiteManagement() {
             <AlertTriangle size={16} className="text-red-600" />
           </div>
           <div className="flex-1">
-            <p className="text-sm font-black text-red-800">{slaExpiredSites.length} SLA Agreement{slaExpiredSites.length > 1 ? 's' : ''} Expired</p>
+            <p className="text-sm font-black text-red-800">{slaExpiredSites.length} service level agreement{slaExpiredSites.length > 1 ? 's' : ''} expired</p>
             <p className="text-sm text-red-600 mt-0.5">{slaExpiredSites.map(s => s.name).join(', ')} — renew immediately to avoid service disruption.</p>
           </div>
         </div>
@@ -130,8 +126,9 @@ export default function AdminSiteManagement() {
         {/* ── Site Cards ───────────────────────────── */}
         <div className="lg:col-span-2 space-y-3">
           {sites.map((site, idx) => {
-            const monthSpend = getSiteMonthSpend(site.id);
-            const utilPct = site.monthlyBudget > 0 ? Math.round((monthSpend / site.monthlyBudget) * 100) : 0;
+            const monthSpend = siteSpendOf(site);
+            const annualBudget = siteBudgetOf(site);
+            const utilPct = annualBudget > 0 ? Math.round((monthSpend / annualBudget) * 100) : 0;
             const slaExpired = new Date(site.slaExpiryDate) < new Date();
             const isSelected = selected === site.id;
             const barColor = utilPct >= 90
@@ -176,7 +173,7 @@ export default function AdminSiteManagement() {
                     <div className="flex flex-col items-end gap-1.5 flex-shrink-0 ml-3">
                       <span className={`badge ${slaExpired ? 'bg-red-50 text-red-700 border border-red-100' : 'bg-emerald-50 text-emerald-700 border border-emerald-100'}`}>
                         <span className={`badge-dot ${slaExpired ? 'bg-red-500' : 'bg-emerald-500'}`} />
-                        {slaExpired ? 'SLA Expired' : 'SLA Active'}
+                        {slaExpired ? 'Agreement expired' : 'Agreement active'}
                       </span>
                       <span className="text-[11px] text-slate-400 font-medium">Exp. {formatDate(site.slaExpiryDate)}</span>
                     </div>
@@ -206,7 +203,7 @@ export default function AdminSiteManagement() {
                     <div className="flex justify-between items-center mb-2">
                       <div className="flex items-center gap-1.5">
                         <DollarSign size={11} className="text-slate-400" />
-                        <span className="text-xs text-slate-500 font-semibold">{formatCurrency(monthSpend)} <span className="text-slate-400 font-normal">of {formatCurrency(site.monthlyBudget)}</span></span>
+                        <span className="text-xs text-slate-500 font-semibold">{formatCurrency(monthSpend)} <span className="text-slate-400 font-normal">of {formatCurrency(annualBudget)}</span></span>
                       </div>
                       <span className={`text-xs font-black ${utilPct >= 90 ? 'text-red-600' : utilPct >= 75 ? 'text-amber-600' : 'text-emerald-600'}`}>
                         {utilPct}%
@@ -264,14 +261,14 @@ export default function AdminSiteManagement() {
                     <TrendingUp size={13} className="text-brand-500" />
                     <p className="label">Annual Budget</p>
                   </div>
-                  <p className="text-2xl font-black text-slate-900">{formatCurrency(selectedSite.monthlyBudget)}</p>
+                  <p className="text-2xl font-black text-slate-900">{formatCurrency(siteBudgetOf(selectedSite))}</p>
                   <p className="text-xs text-slate-500 mt-1">
-                    <span className="font-bold text-brand-600">{formatCurrency(getSiteMonthSpend(selectedSite.id))}</span> spent this month
+                    <span className="font-bold text-brand-600">{formatCurrency(siteSpendOf(selectedSite))}</span> spent this year
                   </p>
                   <div className="mt-3 w-full bg-white/70 rounded-full h-2 overflow-hidden">
                     <div
                       className="h-2 rounded-full bg-gradient-to-r from-brand-500 to-purple-600 transition-all duration-700"
-                      style={{ width: `${Math.min(selectedSite.monthlyBudget > 0 ? Math.round((getSiteMonthSpend(selectedSite.id) / selectedSite.monthlyBudget) * 100) : 0, 100)}%` }}
+                      style={{ width: `${Math.min(siteBudgetOf(selectedSite) > 0 ? Math.round((siteSpendOf(selectedSite) / siteBudgetOf(selectedSite)) * 100) : 0, 100)}%` }}
                     />
                   </div>
                 </div>
@@ -302,7 +299,7 @@ export default function AdminSiteManagement() {
                         ? <AlertTriangle size={12} className="text-red-500" />
                         : <CheckCircle size={12} className="text-emerald-500" />
                       }
-                      <p className="label">SLA Expiry</p>
+                      <p className="label">Agreement expiry</p>
                     </div>
                     <p className="text-xs font-bold text-slate-800">{formatDate(selectedSite.slaExpiryDate)}</p>
                   </div>

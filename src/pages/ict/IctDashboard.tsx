@@ -3,6 +3,7 @@ import { Building2, LifeBuoy, UserCheck, Users, UserPlus } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { ROLE_LABELS, formatDateTime } from '../../utils/helpers';
 import type { UserRole } from '../../types';
+import StorageMonitor from './StorageMonitor';
 
 const STAFF_ROLES: UserRole[] = ['facility_manager', 'procurement', 'supervisor', 'finance', 'technician', 'admin', 'ict_admin'];
 
@@ -24,7 +25,7 @@ export default function IctDashboard() {
   return (
     <div className="space-y-6">
       <div className="dash-header">
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
           <div>
             <p className="text-white/50 text-xs font-bold uppercase tracking-widest mb-1">ICT Administration</p>
             <h1 className="text-2xl font-black text-white tracking-tight">System overview</h1>
@@ -42,6 +43,8 @@ export default function IctDashboard() {
           </button>
         ))}
       </div>
+
+      <StorageMonitor />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="card p-5">

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useStore } from '../../store/useStore';
 import { NAV_MAP } from './navConfig';
@@ -11,7 +12,7 @@ const TAB_LABELS: Record<string, string> = {
   '/fm/vendors': 'Vendors',
   '/fm/ppm': 'PPM',
   '/fm/assets': 'Assets',
-  '/fm/sla': 'SLA',
+  '/fm/sla': 'Service level agreements',
   '/fm/incidents': 'Incidents',
   '/fm/checklists': 'Checklists',
   '/fm/petty-cash': 'Petty cash',
@@ -30,6 +31,7 @@ const TAB_LABELS: Record<string, string> = {
   '/supervisor/people': 'People',
   '/supervisor/checklist-builder': 'Checklists',
   '/finance': 'Overview',
+  '/finance/company-budget': 'Company budget',
   '/finance/ledger': 'Ledger',
   '/finance/payments': 'Payments',
   '/finance/petty-cash': 'Petty cash',
@@ -51,12 +53,18 @@ const TAB_LABELS: Record<string, string> = {
 export default function PortalTabs() {
   const { currentUser } = useStore();
   const location = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && active) nav.scrollLeft = active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+  }, [location.pathname, currentUser?.role]);
   if (!currentUser) return null;
   // Ledger pages navigate via the sidebar groups — a second tab strip is redundant there.
   if (location.pathname.startsWith('/finance/ledger')) return null;
   const items = NAV_MAP[currentUser.role].flatMap(section => section.items).filter(i => !i.path.startsWith('/finance/ledger') && !i.children);
   return (
-    <nav className="app-tabbar" aria-label="Portal sections">
+    <nav ref={navRef} className="app-tabbar" aria-label="Portal sections">
       {items.map(item => (
         <NavLink
           key={item.path}

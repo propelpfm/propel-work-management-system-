@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { FileText, ExternalLink, Pencil } from 'lucide-react';
 import { useStore } from '../../store/useStore';
 import { StatusBadge } from '../../components/shared/Badges';
+import AppOverlay from '../../components/shared/AppOverlay';
 import { formatCurrency, formatDate } from '../../utils/helpers';
 import type { MaintenanceRequest } from '../../types';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 export default function PurchaseOrders() {
   const navigate = useNavigate();
@@ -36,7 +38,7 @@ export default function PurchaseOrders() {
         vendorId: form.vendorId,
         vendorName: vendor?.name ?? editReq.vendorName,
         invoiceAmount: amount,
-        purchaseOrder: { ...editReq.purchaseOrder, poNumber: form.poNumber.trim(), vendorId: form.vendorId, amount, description: form.description.trim() },
+        purchaseOrder: { ...editReq.purchaseOrder, vendorId: form.vendorId, amount, description: form.description.trim() },
       });
       setEditReq(null);
     } catch (err) { setSaveError(err instanceof Error ? err.message : 'Could not save PO'); }
@@ -53,7 +55,7 @@ export default function PurchaseOrders() {
       </div>
 
       <div className="card overflow-hidden">
-        <table className="w-full">
+        <div className="tbl-wrap" tabIndex={0} role="region" aria-label="Purchase orders table"><table className="w-full">
           <thead>
             <tr className="border-b border-slate-100">
               <th className="table-header">PO number</th>
@@ -103,23 +105,23 @@ export default function PurchaseOrders() {
               </td></tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
 
       {editReq && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+        <AppOverlay aria-label="Edit purchase order" className="bg-black/40 flex items-center justify-center p-4">
           <form onSubmit={save} className="card w-full max-w-lg p-6 space-y-4">
             <h2 className="font-bold text-lg">Edit {editReq.purchaseOrder!.poNumber} · {editReq.requestNumber}</h2>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-sm">PO number<input className="input mt-1" required maxLength={40} value={form.poNumber} onChange={e => setForm({ ...form, poNumber: e.target.value })} /></label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-sm">PO number<input className="input mt-1 bg-slate-50" readOnly value={editReq.purchaseOrder!.poNumber} /><span className="block text-xs text-slate-500 mt-1">Fixed reference. Amend the details without changing this number.</span></label>
               <label className="block text-sm">Amount (₦)<input className="input mt-1" required type="number" min="1" step="0.01" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} /></label>
             </div>
-            <label className="block text-sm">Vendor<select required className="input mt-1" value={form.vendorId} onChange={e => setForm({ ...form, vendorId: e.target.value })}><option value="">Select vendor</option>{vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
+            <label className="block text-sm">Vendor<SearchableSelect required className="input mt-1" value={form.vendorId} onChange={e => setForm({ ...form, vendorId: e.target.value })}><option value="">Select vendor</option>{vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}</SearchableSelect></label>
             <label className="block text-sm">Scope / description<textarea className="input mt-1" rows={3} maxLength={500} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label>
             {saveError && <p role="alert" className="text-sm text-red-600">{saveError}</p>}
             <div className="flex justify-end gap-3"><button type="button" disabled={saving} className="btn-secondary" onClick={() => setEditReq(null)}>Cancel</button><button className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save PO'}</button></div>
           </form>
-        </div>
+        </AppOverlay>
       )}
     </div>
   );

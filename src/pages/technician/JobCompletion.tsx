@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Camera, CheckCircle, ClipboardCheck, Loader2 } from 'lucide-react';
+import { Camera, CheckCircle, ClipboardCheck, Download, Loader2 } from 'lucide-react';
 import { useStore, reportSaveError } from '../../store/useStore';
 import { useNavigate } from 'react-router-dom';
 import { uploadFile } from '../../lib/db';
-import { formatDate } from '../../utils/helpers';
+import { formatDate, ROLE_LABELS } from '../../utils/helpers';
+import { downloadJobCompletionCertificate, jobCompletionCertificate, type JobCompletionCertificateInput } from '../../lib/jobCompletionCertificate';
+import DocPreview from '../../components/shared/DocPreview';
+import { SearchableSelect } from '../../components/shared/SearchableSelect';
 
 function addMonths(date: string, months: number) {
   const next = new Date(`${date}T00:00:00`);
@@ -13,13 +16,15 @@ function addMonths(date: string, months: number) {
 
 export default function JobCompletion() {
   const navigate = useNavigate();
-  const { currentUser, ppmSchedules, assets, createJobCompletion, updatePPMSchedule } = useStore();
+  const { currentUser, ppmSchedules, assets, sites, createJobCompletion, updatePPMSchedule } = useStore();
   const assignedSchedules = ppmSchedules.filter(schedule => schedule.assignedTo === currentUser?.id && schedule.status !== 'completed');
   const [selectedScheduleId, setSelectedScheduleId] = useState('');
   const [narrative, setNarrative] = useState('');
   const [beforeFile, setBeforeFile] = useState<File | null>(null);
   const [afterFile, setAfterFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  const [certificate, setCertificate] = useState<JobCompletionCertificateInput | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
 
   const schedule = ppmSchedules.find(item => item.id === selectedScheduleId);
   const asset = schedule?.assetId ? assets.find(item => item.id === schedule.assetId) : undefined;
@@ -42,6 +47,13 @@ export default function JobCompletion() {
         lastCompletedDate: completedDate,
         nextDueDate: addMonths(completedDate, schedule.frequencyMonths),
       });
+      const site = sites.find(item => item.id === schedule.siteId);
+      setCertificate({
+        reference: `JCF-${schedule.id}`, task: schedule.title, siteName: site?.name ?? '', siteAddress: site?.address ?? '',
+        jobLocation: [asset?.floor, asset?.location, site?.name].filter(Boolean).join(', ') || site?.name || '',
+        workUndertaken: narrative, startedAt: schedule.nextDueDate, finishedAt: new Date().toISOString(),
+        contractorName: currentUser.name, contractorRole: ROLE_LABELS[currentUser.role],
+      });
       setSelectedScheduleId(''); setNarrative(''); setBeforeFile(null); setAfterFile(null);
     } catch (error) {
       reportSaveError(error);
@@ -59,13 +71,13 @@ export default function JobCompletion() {
 
       <div className="card p-5">
         <label className="label">Select assigned task</label>
-        <select className="select" value={selectedScheduleId} onChange={e => setSelectedScheduleId(e.target.value)}>
+        <SearchableSelect className="select" value={selectedScheduleId} onChange={e => setSelectedScheduleId(e.target.value)}>
           <option value="">Choose a task</option>
           {assignedSchedules.map(item => {
             const itemAsset = item.assetId ? assets.find(assetItem => assetItem.id === item.assetId) : undefined;
             return <option key={item.id} value={item.id}>{item.title} — due {formatDate(item.nextDueDate)}{itemAsset ? ` · ${itemAsset.name}` : ''}</option>;
           })}
-        </select>
+        </SearchableSelect>
         {assignedSchedules.length === 0 && <p className="mt-2 text-xs text-slate-500">No assigned tasks are awaiting completion.</p>}
       </div>
 
@@ -92,6 +104,19 @@ export default function JobCompletion() {
           </div>
         </form>
       )}
+
+      {certificate && (
+        <div className="card p-5 space-y-3 border-emerald-200 bg-emerald-50/40">
+          <div className="flex items-center gap-2"><CheckCircle size={18} className="text-emerald-600" /><h2 className="font-black text-slate-900">Job completion submitted</h2></div>
+          <p className="text-sm text-slate-600">Download the Certificate of Job Completion (PRP/CJC/ADN) for sign-off — the contractor and client-representative signature blocks are completed on the printed copy.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-secondary" onClick={() => setPreview(jobCompletionCertificate(certificate))}>Preview / Save PDF</button>
+            <button type="button" className="btn-secondary" onClick={() => downloadJobCompletionCertificate(jobCompletionCertificate(certificate), certificate.reference)}><Download size={14} />Download certificate (HTML)</button>
+            <button type="button" className="btn-ghost" onClick={() => setCertificate(null)}>Done</button>
+          </div>
+        </div>
+      )}
+      {preview && <DocPreview html={preview} title="Certificate of job completion" onClose={() => setPreview(null)} />}
     </div>
   );
 }

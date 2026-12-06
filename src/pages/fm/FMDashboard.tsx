@@ -2,11 +2,15 @@ import { useNavigate } from 'react-router-dom';
 import { AlertCircle, FilePlus, CheckCircle, Hourglass, CalendarCheck, Wallet, FileBadge, ChevronRight, ArrowUp } from 'lucide-react';
 import { useStore, reportSaveError } from '../../store/useStore';
 import { StatusBadge } from '../../components/shared/Badges';
-import { formatCurrency } from '../../utils/helpers';
+import { formatCurrency, getUserSiteIds } from '../../utils/helpers';
+import { useSiteBudgets } from '../../lib/facilityFinance';
+import { dueState } from '../../lib/ppmMonitoring';
+import { usePPMClock } from '../../lib/usePPMClock';
 
 export default function FMDashboard() {
   const navigate = useNavigate();
   const { currentUser, requests, sites, checklists, ppmSchedules, vendors, pettyCash, activeSiteId, users, facilityVendorSLAs, getSiteMonthSpend, acknowledgeActingHandover } = useStore();
+  const siteBudgets = useSiteBudgets();
 
   // Acting FM handover acknowledgement (spec §5.8)
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -24,11 +28,26 @@ export default function FMDashboard() {
   const slaBreached = myRequests.filter(r => r.slaBreached && !['PAID', 'CLOSED', 'REJECTED'].includes(r.status));
   const pendingChecklists = checklists.filter(c => c.siteId === siteId && !c.submittedToAdmin);
 
+  // PPM on-time rate for this site — same definition as the PPM page
+  // ((total - overdue - deferred) / total), so the views agree.
+  const now = usePPMClock();
+  const sitePpm = ppmSchedules.filter(p => p.siteId === siteId);
+  const activePpm = sitePpm.filter(p => p.status !== 'completed' && p.status !== 'deferred');
+  const ppmOverdue = activePpm.filter(p => dueState(p.nextDueDate, now) === 'overdue');
+  const ppmDeferred = sitePpm.filter(p => p.status === 'deferred');
+  const ppmOnTime = sitePpm.length ? Math.round(((sitePpm.length - ppmOverdue.length - ppmDeferred.length) / sitePpm.length) * 100) : null;
+  // Overdue work at this FM's other assigned facilities (P7)
+  const assignedSiteIds = currentUser ? getUserSiteIds(currentUser, users) : [];
+  const otherOverdue = ppmSchedules.filter(p =>
+    p.siteId !== siteId && assignedSiteIds.includes(p.siteId) &&
+    p.status !== 'completed' && p.status !== 'deferred' && dueState(p.nextDueDate, now) === 'overdue');
+
   // Pending tasks (rejected requests, unsubmitted checklists, SLA alerts)
   const pendingTasks: { badge: string; badgeClass: string; label: string; to: string }[] = [
     ...rejected.map(r => ({ badge: 'Rejected', badgeClass: 'b-danger', label: `Resubmit or revise — ${r.requestNumber}`, to: `/request/${r.id}` })),
     ...pendingChecklists.slice(0, 2).map(c => ({ badge: 'Due', badgeClass: 'b-ok', label: `Submit checklist — ${c.title}`, to: '/fm/checklists' })),
-    ...slaBreached.map(r => ({ badge: 'SLA Alert', badgeClass: 'b-warn', label: `SLA breached — ${r.requestNumber}`, to: `/request/${r.id}` })),
+    ...slaBreached.map(r => ({ badge: 'Service level alert', badgeClass: 'b-warn', label: `Service level agreement breached — ${r.requestNumber}`, to: `/request/${r.id}` })),
+    ...otherOverdue.slice(0, 2).map(p => ({ badge: 'PPM overdue', badgeClass: 'b-danger', label: `Overdue — ${p.title} (${sites.find(s => s.id === p.siteId)?.name ?? 'other facility'})`, to: '/fm/ppm' })),
   ].slice(0, 5);
 
   // Upcoming events from PPM + expiring vendor SLAs
@@ -43,7 +62,7 @@ export default function FMDashboard() {
   }).map(sla => ({ ...sla, vendor: vendors.find(v => v.id === sla.vendorId) }));
   const events = [
     ...upcomingPpm.map(p => ({ date: p.nextDueDate, name: p.title, meta: vendors.find(v => v.id === p.vendorId)?.name ?? 'Scheduled task', badge: 'PPM', cls: 'b-info' })),
-    ...expiringSlas.filter(s => s.expiryDate).map(s => ({ date: s.expiryDate!, name: `${s.vendor?.name ?? 'Vendor'} SLA renewal`, meta: `${s.category} contract`, badge: 'SLA', cls: 'b-warn' })),
+    ...expiringSlas.filter(s => s.expiryDate).map(s => ({ date: s.expiryDate!, name: `${s.vendor?.name ?? 'Vendor'} SLA renewal`, meta: `${s.category} contract`, badge: 'Agreement', cls: 'b-warn' })),
   ].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
 
   // Petty cash float
@@ -52,14 +71,10 @@ export default function FMDashboard() {
   const floatLimit = site?.floatLimit ?? 0;
   const floatPct = floatLimit > 0 ? Math.round((floatBalance / floatLimit) * 100) : 0;
 
-  // PPM on-time rate for this site
-  const sitePpm = ppmSchedules.filter(p => p.siteId === siteId);
-  const ppmDone = sitePpm.filter(p => (p.serviceHistory?.length ?? 0) > 0 || p.status === 'completed');
-  const ppmOnTime = sitePpm.length ? Math.round((ppmDone.length / sitePpm.length) * 100) : null;
-
   const completionPct = myRequests.length ? Math.round((executed.length / myRequests.length) * 100) : 0;
-  const budget = site?.monthlyBudget ?? 0;
-  const spent = site ? getSiteMonthSpend(site.id) : 0;
+  const siteBudget = site ? siteBudgets.get(site.id) : undefined;
+  const budget = siteBudget?.annual ?? site?.monthlyBudget ?? 0;
+  const spent = site ? (siteBudget?.yearSpend ?? getSiteMonthSpend(site.id)) : 0;
   const budgetPct = budget > 0 ? Math.min(100, Math.round((spent / budget) * 100)) : 0;
   const budgetColor = budgetPct >= 90 ? 'var(--red)' : budgetPct >= 70 ? 'var(--amber)' : 'var(--green)';
   const monthLabel = new Date().toLocaleDateString('en-NG', { month: 'long', year: 'numeric' });
@@ -86,7 +101,7 @@ export default function FMDashboard() {
                 <span>Open requests: {(handover.openRequests as unknown[] | undefined)?.length ?? 0}</span>
                 <span>Float balance: {formatCurrency(Number(handover.floatBalance ?? 0))}</span>
                 <span>PPM due in 30 days: {(handover.ppmDueIn30Days as unknown[] | undefined)?.length ?? 0}</span>
-                <span>SLAs expiring: {(handover.slasExpiring as unknown[] | undefined)?.length ?? 0}</span>
+                <span>Agreements expiring: {(handover.slasExpiring as unknown[] | undefined)?.length ?? 0}</span>
                 <span>Assets under repair: {(handover.criticalAssets as unknown[] | undefined)?.length ?? 0}</span>
               </div>
             </div>
@@ -137,7 +152,7 @@ export default function FMDashboard() {
         </div>
         <div className="kpi c-red">
           <div className="kpi-ico i-red"><FileBadge size={14} aria-hidden="true" /></div>
-          <div className="kpi-lbl">SLA expiring</div>
+          <div className="kpi-lbl">Agreements expiring</div>
           <div className="kpi-val">{expiringSlas.length}</div>
           <div className="kpi-sub dn">{expiringSlas[0]?.expiryDate ? `${expiringSlas[0].vendor?.name ?? 'Vendor'} · ${Math.ceil((new Date(expiringSlas[0].expiryDate).getTime() - new Date().getTime()) / 86400000)} days` : 'None'}</div>
         </div>
@@ -185,6 +200,7 @@ export default function FMDashboard() {
           {events.length === 0 && <p className="text-xs" style={{ color: 'var(--gh-muted)', padding: '8px 0' }}>No upcoming events scheduled.</p>}
         </div>
       </div>
+
 
       {/* ── Budget status ── */}
       <div className="card" style={{ padding: '14px 15px' }}>
