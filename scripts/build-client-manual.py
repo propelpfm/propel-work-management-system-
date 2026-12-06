@@ -434,6 +434,27 @@ Use this checklist with the implementation/support team before treating every in
 - Review the enabled important-email rules, daily allowance monitoring and responsibility for any future changes; retain evidence of the approved activation.
 - Agree the support contact, urgent escalation method, training owner and records-retention policy.
 This edition is based on the reviewed application screens and workflows. It contains no staff passwords, secret keys or client transaction data. Revisit the guide when approval policies, roles, integrations or screen controls change.
+
+# 25. December 2026 additions
+The following capabilities were added after Edition 1.0 and are included for completeness.
+## 25.1 Technician dashboard
+The technician portal now opens on a work overview: assigned work orders and request links, overdue and upcoming maintenance, today's technical-check progress, and shortcuts to job completion, assets and support. The editable technical checks remain on the same dashboard.
+## 25.2 Stacking plan inside the monthly report
+For facilities with a registered unit plan (Adunola House and Justitia), the FM monthly report has a Stacking plan tab between Service level agreements and Setup. FMs maintain units, occupants, lettable areas, wings and tenant links there; the printed report carries the current plan automatically.
+## 25.3 Report draft recovery and backups
+The monthly report writes a local draft on the device as you work. If you log out, the tab closes or a deployment interrupts, reopening the report restores your unsaved work. Use Back up for a downloadable JSON copy (including photos) and Restore to reload it — recommended before Start next month.
+## 25.4 Report layout
+The printed monthly report is A4 landscape. Report photos print as uniform blocks that fill the photo column, and a divider marks where the company account closes before the petty-cash section.
+## 25.5 Delayed job-completion forms
+A serviced PPM task missing its job-completion form shows an Attach JCF button so the signed form can be uploaded later without changing the recorded service date or the next-due schedule.
+## 25.6 Tenant billing emails
+Send rent invoice and Request service charge queue real emails through the platform's email service to every address on the tenant's file — they no longer open your own mail app. The next-due date only advances once the email is queued, and the same period cannot be sent twice.
+## 25.7 Full data export (ICT)
+ICT → Management → Data export produces a complete copy of the platform on demand: every database table as one CSV per table inside a ZIP, and every stored file (invoices, photos, tenancy agreements, signed forms) in its folder structure with a manifest mapping each file to its record. Restricted to Administrator and ICT Administrator accounts.
+## 25.8 Purchase order viewing
+Request detail screens now offer View PO (preview) and Download PO (saves the document) to the roles involved in request tracking. Supervisor and other reviewers can view the issued PO; technicians do not see PO documents.
+## 25.9 Service Level Agreements wording
+"SLA" is written in full as Service Level Agreement(s) across reports, headings and navigation.
 '''
 
 
@@ -524,7 +545,7 @@ subtitle = document.add_paragraph('CLIENT USER MANUAL')
 subtitle.runs[0].font.size = Pt(21)
 subtitle.runs[0].font.color.rgb = RGBColor.from_string('73952D')
 document.add_paragraph('Practical guidance for facilities, procurement, approvals, finance, technical teams and management.')
-document.add_paragraph('Propel Properties & Facilities Services Ltd.\nEdition 1.0 • Operational training and reference\nPlatform: https://propelwms.com')
+document.add_paragraph('Propel Properties & Facilities Services Ltd.\nEdition 1.1 • December 2026 • Operational training and reference\nPlatform: https://propelwms.com')
 document.add_paragraph('\n')
 document.add_heading('How to use this manual', level=2)
 document.add_paragraph('Read Sections 1–5 first, then the guide for your role. Keep Sections 18–24 available for notifications, troubleshooting, daily checks and onboarding acceptance. Menu visibility depends on your assigned access. Integration limitations are stated explicitly so this document does not imply that an unverified service is operational.')
@@ -570,6 +591,6 @@ with ZipFile(OUTPUT) as archive:
     assert archive.testzip() is None
     assert 'word/document.xml' in archive.namelist()
 verified = Document(OUTPUT)
-assert sum(1 for paragraph in verified.paragraphs if paragraph.style.name == 'Heading 1') == 24
+assert sum(1 for paragraph in verified.paragraphs if paragraph.style.name == 'Heading 1') == 25
 assert len(verified.tables) == 7
 print(f'Created {OUTPUT.name}: {len(CONTENT.split()):,} source words; 24 main sections; {len(verified.tables)} tables. DOCX package validation passed.')
